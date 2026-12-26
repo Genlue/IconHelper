@@ -114,17 +114,19 @@ class IconRepository(private val context: Context) {
     suspend fun saveBuiltinIcon(
         packageName: String,
         lightPngBytes: ByteArray,
-        darkPngBytes: ByteArray?,
         sensitivity: Int,
     ): BadgeAnalysis = withContext(Dispatchers.IO) {
         val target = iconFileFor(packageName)
         ImageProcessor.savePngFile(target, lightPngBytes)
-        if (darkPngBytes != null && darkPngBytes.isNotEmpty()) {
-            ImageProcessor.savePngFile(darkIconFileFor(packageName), darkPngBytes)
-        } else {
-            deleteDarkIconFile(packageName)
-        }
+        // Always single light-mode: remove any legacy dark variant left by earlier versions
+        deleteDarkIconFile(packageName)
         BadgeDetector.analyzeFile(target, sensitivity)
+    }
+
+    suspend fun clearLegacyDarkVariants() = withContext(Dispatchers.IO) {
+        darkWorkspaceDir.listFiles()?.forEach { f ->
+            if (f.isFile) f.delete()
+        }
     }
 
     suspend fun saveLocalImageUri(

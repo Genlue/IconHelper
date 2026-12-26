@@ -62,7 +62,7 @@ fun DynamicIconsSheet(
 
     OverlayBottomSheet(
         show = show,
-        title = "特殊系统图标（4 项）",
+        title = "特殊系统图标（5 项）",
         backgroundColor = MiuixTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
     ) {
@@ -85,10 +85,9 @@ fun DynamicIconsSheet(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = false, label = "浅色")
-                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = true, label = "深色")
+                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = false, label = "浅色预览")
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -109,11 +108,6 @@ fun DynamicIconsSheet(
                         onCheckedChange = { cfg = cfg.copy(calendarEnabled = it) },
                     )
                     SwitchPreference(
-                        title = "跟随深浅色切换",
-                        checked = cfg.calendarAutoDark,
-                        onCheckedChange = { cfg = cfg.copy(calendarAutoDark = it) },
-                    )
-                    SwitchPreference(
                         title = "返回桌面回弹动画",
                         checked = cfg.calendarBackHomeAnim,
                         onCheckedChange = { cfg = cfg.copy(calendarBackHomeAnim = it) },
@@ -132,10 +126,9 @@ fun DynamicIconsSheet(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = false, label = "浅色")
-                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = true, label = "深色")
+                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = false, label = "浅色预览")
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
@@ -148,15 +141,34 @@ fun DynamicIconsSheet(
                         checked = cfg.clockShowSecondHand,
                         onCheckedChange = { cfg = cfg.copy(clockShowSecondHand = it) },
                     )
+                }
+            }
+
+            // 3. Dialer / Phone (Built-in green phone icon — never mis-matched to FaceTime!)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SpecialCardHeader(
+                        title = "拨号 / 电话（预置）",
+                        subtitle = "TwelveKeyDialer / com.android.phone / incallui",
+                        enabled = cfg.dialerEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        DynamicPreviewTile(DynamicIconKind.DIALER, cfg, darkMode = false, label = "浅色预览")
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
-                        title = "跟随深浅色切换",
-                        checked = cfg.clockAutoDark,
-                        onCheckedChange = { cfg = cfg.copy(clockAutoDark = it) },
+                        title = "启用预置拨号图标",
+                        checked = cfg.dialerEnabled,
+                        onCheckedChange = { cfg = cfg.copy(dialerEnabled = it) },
                     )
                 }
             }
 
-            // 3. App Store
+            // 4. App Store
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
@@ -167,10 +179,9 @@ fun DynamicIconsSheet(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = false, label = "浅色")
-                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = true, label = "深色")
+                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = false, label = "浅色预览")
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
@@ -178,15 +189,10 @@ fun DynamicIconsSheet(
                         checked = cfg.marketEnabled,
                         onCheckedChange = { cfg = cfg.copy(marketEnabled = it) },
                     )
-                    SwitchPreference(
-                        title = "跟随深浅色切换",
-                        checked = cfg.marketAutoDark,
-                        onCheckedChange = { cfg = cfg.copy(marketAutoDark = it) },
-                    )
                 }
             }
 
-            // 4. Settings
+            // 5. Settings
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
@@ -197,21 +203,15 @@ fun DynamicIconsSheet(
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = false, label = "浅色")
-                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = true, label = "深色")
+                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = false, label = "浅色预览")
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
                         title = "启用预置图标",
                         checked = cfg.settingsEnabled,
                         onCheckedChange = { cfg = cfg.copy(settingsEnabled = it) },
-                    )
-                    SwitchPreference(
-                        title = "跟随深浅色切换",
-                        checked = cfg.settingsAutoDark,
-                        onCheckedChange = { cfg = cfg.copy(settingsAutoDark = it) },
                     )
                 }
             }

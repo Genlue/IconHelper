@@ -16,8 +16,8 @@ android {
         applicationId = "com.iconhelper.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.4.0"
 
         vectorDrawables {
             useSupportLibrary = true

@@ -191,6 +191,7 @@ fun MainScreen(
                         onFilterChange = { viewModel.updateAppFilter(it) },
                         onScanApps = { viewModel.scanInstalledApps() },
                         onBatchMissing = { viewModel.startBatchFetch(onlyMissing = true) },
+                        onRematchAll = { viewModel.startBatchFetch(onlyMissing = false) },
                         onCancelBatch = { viewModel.cancelBatch() },
                         onOpenEditor = { pkg, tab -> viewModel.openEditor(pkg, tab) },
                         onToggleLock = { viewModel.toggleLock(it) },

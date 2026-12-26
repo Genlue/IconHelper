@@ -139,7 +139,7 @@ data class ThemeMetadata(
 data class DynamicIconConfig(
     val calendarEnabled: Boolean = true,
     val calendarAccentHex: String = "#FF3A2E",
-    val calendarAutoDark: Boolean = true,
+    val calendarAutoDark: Boolean = false,
     val calendarBackHomeAnim: Boolean = true,
     val calendarBoldWeekday: Boolean = true,
     val clockEnabled: Boolean = true,
@@ -147,11 +147,12 @@ data class DynamicIconConfig(
     val clockShowSecondHand: Boolean = true,
     val clockShowTicks: Boolean = true,
     val clockDarkBezelInLight: Boolean = true,
-    val clockAutoDark: Boolean = true,
+    val clockAutoDark: Boolean = false,
     val marketEnabled: Boolean = true,
-    val marketAutoDark: Boolean = true,
+    val marketAutoDark: Boolean = false,
     val settingsEnabled: Boolean = true,
-    val settingsAutoDark: Boolean = true,
+    val settingsAutoDark: Boolean = false,
+    val dialerEnabled: Boolean = true,
 )
 
 @Serializable

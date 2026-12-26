@@ -8,12 +8,13 @@
   - 批量抓取 App Store 图标支持 **2–10 线程并行**（默认 6 线程，可在「主题」页调节）+ OkHttp 连接池加速。
   - 本机圆角裁切生成、离线角标像素检测、MTZ 导出图片缩放均多线程并行执行，工作区 JSON 批量合并写入。
 - **内置主题源替换（2,114 图标）**
-  - 直接内嵌参考主题源（去重 WebP 压缩打包，仅 ~28 MB），其中 **1,541 项保留浅/深色双模（`1.png` / `2.png`）**。
-  - 在编辑器新增 **「内置源」** 页签，支持按包名、活动名、中文名检索与浅/深色双预览一键替换；在「处理」与「主题」页支持一键从内置源补齐缺失图标。
-  - 导出 MTZ 时自动为带深色版本的内置源图标写入双模 `fancy_icons/<pkg>/{1.png, 2.png, manifest.xml}`。
+  - 直接内嵌参考主题源（去重 WebP 压缩打包，仅 ~28 MB），当前版本统一采用 **浅色单色图标**（暂不启用深浅色双模切换）。
+  - 在编辑器新增 **「内置源」** 页签，支持按包名、活动名、中文名检索并一键替换；在「处理」与「主题」页支持一键从内置源补齐缺失图标。
 - **HyperOS 拨号与通讯录拆分适配**
   - 针对 HyperOS / MIUI 拨号与通讯录共用 `com.android.contacts` 的问题，自动将 **拨号（`com.android.contacts.activities.TwelveKeyDialer`）** 拆分为独立条目管理、独立加载真实活动图标。
-  - 导出 MTZ 时自动补齐 `res/drawable-xxhdpi/com.android.contacts.activities.TwelveKeyDialer.png`、`com.android.incallui.png`、`com.android.phone.png`、`com.android.server.telecom.png` 以及双模 `fancy_icons/com.android.contacts.activities.TwelveKeyDialer/`。
+  - 导出 MTZ 时自动补齐 `res/drawable-xxhdpi/com.android.contacts.activities.TwelveKeyDialer.png`、`com.android.incallui.png`、`com.android.phone.png`、`com.android.server.telecom.png`。
+- **重新匹配**
+  - 「应用」页顶部卡片新增 **「重新匹配」** 按钮（带确认弹窗），可对所有未锁定应用重新开始一次完整适配，保留已锁定与系统特殊图标。
 - **图标搜索排除系统代理**
   - 默认开启 **「直连搜索图标（排除系统代理）」**：对 `ItunesIconClient` 与 Coil 缩略图加载均强制绕过系统 HTTP/SOCKS 代理（`Proxy.NO_PROXY` + 自定义 `ProxySelector`），避免代理导致的 403 / 超时 / 地区偏移问题。
 - **应用内更新系统（GitHub Releases）**
@@ -28,10 +29,10 @@
 - **交互式本机图标 / 本地图片裁切器**
   - 告别人工底板填充、强制缩小与双重阴影；默认 **`智能铺满`**：仅裁掉外圈透明留白并直接铺满 iOS 官方 squircle 圆角。
   - 支持在预览框上**直接拖动移动、双指捏合缩放**，搭配缩放/偏移滑块、`分层缩放` / `原图完整` / `纯色底` 模式切换，以及可选 `iOS 圆角裁切`（默认开）与 `边缘微高光`（默认关）。
-- **特殊系统图标适配工作室（4 项）**
-  - 内置参考主题原版浅/深色素材：动态**日历**、动态**时钟**、**应用商店**与**设置**，支持 `#__darkmode` 深浅色自动切换。
-- **HyperOS / MIUI 标准 ZIP 2.0 `.mtz` 导入与导出**
-  - 内置纯 Kotlin `SimpleZipWriter`，无流式 Data Descriptor（`flag=0x0`、`version=20`、`createSystem=0`），显式补齐 `preview/`、`res/drawable-xxhdpi/`、`fancy_icons/` 目录项，严格对齐参考主题包结构；导出默认 `312px`，`importMtz` 流式落盘避免大包 OOM。
+- **特殊系统图标适配工作室（5 项）**
+  - 内置参考主题原版浅色素材：动态**日历**、动态**时钟**、**拨号 / 电话**（修复此前误匹配为 FaceTime 的问题）、**应用商店**与**设置**，统一使用浅色单色模式。
+- **HyperOS / MIUI 标准完整主题 `.mtz` 导入与导出**
+  - 内置纯 Kotlin `SimpleZipWriter`，无流式 Data Descriptor（`flag=0x0`、`version=20`、`createSystem=0`），导出完整主题包结构（含 `description.xml`、`plugin_config.xml`、`icons`、`com.miui.home`、`framework-miui-res`、`wallpaper/default_wallpaper.jpg`、`wallpaper/default_lock_wallpaper.jpg` 及 `preview/preview_launcher_0.jpg`、`preview_lockscreen_0.jpg`、`preview_icons_0.jpg`、`preview_icons_small_0.jpg`），确保在主题商店「我的 → 主题」内正常显示、切换与删除；导出默认 `312px`，`importMtz` 流式落盘避免大包 OOM。
 
 ## 界面特性
 

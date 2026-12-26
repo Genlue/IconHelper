@@ -597,6 +597,190 @@ object ImageProcessor {
         return out.toByteArray()
     }
 
+    /**
+     * Generates a clean, minimal light-toned 1080×2400 wallpaper JPEG so HyperOS Theme Manager
+     * recognizes the exported `.mtz` as a complete theme with wallpaper + launcher/lockscreen covers.
+     */
+    fun generateMinimalWallpaperJpeg(
+        width: Int = 1080,
+        height: Int = 2400,
+        lockscreenStyle: Boolean = false,
+    ): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawMinimalWallpaperBackdrop(canvas, width.toFloat(), height.toFloat(), lockscreenStyle)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    /**
+     * Generates `preview/preview_launcher_0.jpg` (1080×2400): the main cover displayed inside
+     * HyperOS Theme Manager's 「主题」 tab, rendering the user's real icons over the theme wallpaper
+     * with a clean frosted dock at the bottom.
+     */
+    fun generateLauncherPreviewJpeg(
+        iconFiles: List<File>,
+        width: Int = 1080,
+        height: Int = 2400,
+    ): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawMinimalWallpaperBackdrop(canvas, width.toFloat(), height.toFloat(), lockscreenStyle = false)
+
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val cols = 4
+        val mainRows = 5
+        val padX = width * 0.08f
+        val padTop = height * 0.09f
+        val gridW = width - padX * 2f
+        val cellW = gridW / cols
+        val cellH = height * 0.118f
+        val iconSize = min(cellW, cellH) * 0.68f
+
+        val mainIcons = iconFiles.take(cols * mainRows)
+        mainIcons.forEachIndexed { idx, file ->
+            val r = idx / cols
+            val c = idx % cols
+            val cx = padX + c * cellW + cellW / 2f
+            val cy = padTop + r * cellH + cellH / 2f
+            val dst = RectF(cx - iconSize / 2f, cy - iconSize / 2f, cx + iconSize / 2f, cy + iconSize / 2f)
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                val iconBmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+                if (iconBmp != null) {
+                    canvas.drawBitmap(iconBmp, null, dst, imgPaint)
+                    iconBmp.recycle()
+                }
+            }
+        }
+
+        // Frosted glass dock pill at the bottom
+        val dockHeight = height * 0.105f
+        val dockBottom = height - height * 0.036f
+        val dockTop = dockBottom - dockHeight
+        val dockMarginX = width * 0.055f
+        val dockRect = RectF(dockMarginX, dockTop, width - dockMarginX, dockBottom)
+        val dockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(145, 255, 255, 255)
+        }
+        canvas.drawRoundRect(dockRect, dockHeight * 0.36f, dockHeight * 0.36f, dockPaint)
+        val dockStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.argb(120, 255, 255, 255)
+        }
+        canvas.drawRoundRect(dockRect, dockHeight * 0.36f, dockHeight * 0.36f, dockStroke)
+
+        val dockIcons = iconFiles.drop(cols * mainRows).ifEmpty { iconFiles }.take(4)
+        val dockCellW = (dockRect.width() - width * 0.06f) / 4f
+        val dockIconSize = min(dockCellW, dockHeight) * 0.72f
+        val dockCy = dockRect.centerY()
+        dockIcons.forEachIndexed { idx, file ->
+            val cx = dockRect.left + width * 0.03f + idx * dockCellW + dockCellW / 2f
+            val dst = RectF(
+                cx - dockIconSize / 2f,
+                dockCy - dockIconSize / 2f,
+                cx + dockIconSize / 2f,
+                dockCy + dockIconSize / 2f,
+            )
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                val iconBmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+                if (iconBmp != null) {
+                    canvas.drawBitmap(iconBmp, null, dst, imgPaint)
+                    iconBmp.recycle()
+                }
+            }
+        }
+
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    /**
+     * Generates `preview/preview_lockscreen_0.jpg` (1080×2400) so HyperOS Theme Manager displays
+     * a clean lockscreen cover in the full-theme preview carousel.
+     */
+    fun generateLockscreenPreviewJpeg(
+        title: String,
+        width: Int = 1080,
+        height: Int = 2400,
+    ): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawMinimalWallpaperBackdrop(canvas, width.toFloat(), height.toFloat(), lockscreenStyle = true)
+
+        val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 28, 34, 46)
+            textSize = width * 0.21f
+            typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("09:41", width / 2f, height * 0.23f, timePaint)
+
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(170, 48, 58, 76)
+            textSize = width * 0.044f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(title.ifBlank { "IconHelper" }, width / 2f, height * 0.275f, labelPaint)
+
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    private fun drawMinimalWallpaperBackdrop(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        lockscreenStyle: Boolean,
+    ) {
+        val topColor = if (lockscreenStyle) Color.rgb(220, 232, 248) else Color.rgb(228, 236, 248)
+        val midColor = if (lockscreenStyle) Color.rgb(236, 241, 249) else Color.rgb(240, 244, 250)
+        val bottomColor = Color.rgb(214, 224, 240)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, w * 0.35f, h,
+                intArrayOf(topColor, midColor, bottomColor),
+                floatArrayOf(0f, 0.52f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, bgPaint)
+
+        // Subtle soft luminous radial wash for depth without distracting from icons
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                w * 0.78f,
+                h * 0.24f,
+                w * 0.85f,
+                Color.argb(120, 255, 255, 255),
+                Color.argb(0, 255, 255, 255),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, glowPaint)
+
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.RadialGradient(
+                w * 0.22f,
+                h * 0.78f,
+                w * 0.90f,
+                Color.argb(72, 168, 198, 245),
+                Color.argb(0, 168, 198, 245),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, accentPaint)
+    }
+
     private fun parseHexSafe(hex: String, fallback: Int): Int =
         runCatching { Color.parseColor(hex.trim()) }.getOrDefault(fallback)
 }

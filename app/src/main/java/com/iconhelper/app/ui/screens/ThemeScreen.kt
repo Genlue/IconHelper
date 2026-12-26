@@ -207,14 +207,14 @@ fun ThemeScreen(
             SmallTitle(text = "系统特殊图标与内置源")
             Card(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
-                    title = "日历 / 时钟 / 应用商店 / 设置",
-                    summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/4 项（含动态图标包）",
+                    title = "日历 / 时钟 / 拨号 / 应用商店 / 设置",
+                    summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/5 项（含动态图标包）",
                     onClick = onOpenDynamicStudio,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "从内置主题源补齐缺失图标",
-                    summary = "已收录 ${state.builtinTotalCount} 个参考主题图标（含浅/深色双模与拨号拆分）",
+                    summary = "已收录 ${state.builtinTotalCount} 个参考主题浅色图标（含拨号拆分）",
                     enabled = !state.batch.running,
                     onClick = onBatchFillBuiltin,
                 )
@@ -335,7 +335,7 @@ fun ThemeScreen(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     title = "扫描后自动开始匹配",
-                    summary = "默认关闭，建议在「应用」页手动点击并行补齐",
+                    summary = "默认关闭，建议在「应用」页手动点击补齐或重新匹配",
                     checked = state.config.autoMatchAfterScan,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(autoMatchAfterScan = v) } },
                 )

@@ -20,17 +20,14 @@ data class BuiltinIconEntry(
     val key: String,
     val label: String,
     val lightBlobId: String,
-    val darkBlobId: String?,
     val isExactMatch: Boolean = false,
-) {
-    val hasDark: Boolean get() = !darkBlobId.isNullOrBlank()
-}
+)
 
 /**
  * Offline built-in icon pack built directly from the user's reference theme source
  * (`遇见ios27Genlue自改10.9/icons`):
  * - 2,114 unique package & activity keys (including split Dialer `com.android.contacts.activities.TwelveKeyDialer`)
- * - 1,541 keys include BOTH light (`1.png`) and dark (`2.png`) full-resolution variants
+ * - Light-mode single-icon only (dual-mode / dark variants intentionally disabled)
  * - Stored deduplicated as lossless-alpha WebP q=90 inside `assets/builtin_icons/pack.zip` (28 MB)
  *   and lazily extracted once to `filesDir/builtin_pack_v1.zip` for <1ms random access via [ZipFile].
  */
@@ -44,27 +41,26 @@ object BuiltinIconSource {
     private val previewCache = object : LruCache<String, Bitmap>(96) {}
 
     @Volatile
-    private var indexCache: Map<String, Pair<String, String?>>? = null
+    private var indexCache: Map<String, String>? = null
 
     @Volatile
     private var packZipFile: ZipFile? = null
 
-    private suspend fun ensureIndex(context: Context): Map<String, Pair<String, String?>> =
+    private suspend fun ensureIndex(context: Context): Map<String, String> =
         indexCache ?: mutex.withLock {
             indexCache?.let { return@withLock it }
             withContext(Dispatchers.IO) {
                 val raw = runCatching {
                     context.assets.open(INDEX_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
                 }.getOrElse { "{}" }
-                val map = LinkedHashMap<String, Pair<String, String?>>(2400)
+                val map = LinkedHashMap<String, String>(2400)
                 runCatching {
                     val obj = Json.parseToJsonElement(raw).jsonObject
                     for ((key, value) in obj) {
                         val arr = value.jsonArray
                         val light = arr.getOrNull(0)?.jsonPrimitive?.content.orEmpty()
-                        val dark = arr.getOrNull(1)?.jsonPrimitive?.content?.ifBlank { null }
                         if (light.isNotBlank()) {
-                            map[key] = light to dark
+                            map[key] = light
                         }
                     }
                 }
@@ -123,8 +119,7 @@ object BuiltinIconSource {
             return BuiltinIconEntry(
                 key = key,
                 label = displayLabel.ifBlank { friendlyLabel(key) },
-                lightBlobId = direct.first,
-                darkBlobId = direct.second,
+                lightBlobId = direct,
                 isExactMatch = true,
             )
         }
@@ -135,8 +130,7 @@ object BuiltinIconSource {
             return BuiltinIconEntry(
                 key = alt,
                 label = displayLabel.ifBlank { friendlyLabel(alt) },
-                lightBlobId = hit.first,
-                darkBlobId = hit.second,
+                lightBlobId = hit,
                 isExactMatch = true,
             )
         }
@@ -160,7 +154,7 @@ object BuiltinIconSource {
         }
 
         val scored = mutableListOf<Pair<Int, BuiltinIconEntry>>()
-        for ((key, pair) in index) {
+        for ((key, lightBlobId) in index) {
             val label = installedLabels[key] ?: friendlyLabel(key)
             val isExact = exactKeys.contains(key)
             val keyLower = key.lowercase()
@@ -181,8 +175,7 @@ object BuiltinIconSource {
                 scored += score to BuiltinIconEntry(
                     key = key,
                     label = label,
-                    lightBlobId = pair.first,
-                    darkBlobId = pair.second,
+                    lightBlobId = lightBlobId,
                     isExactMatch = isExact,
                 )
             }
@@ -190,7 +183,6 @@ object BuiltinIconSource {
 
         scored.sortWith(
             compareByDescending<Pair<Int, BuiltinIconEntry>> { it.first }
-                .thenByDescending { it.second.hasDark }
                 .thenBy { it.second.key },
         )
         scored.take(limit).map { it.second }
@@ -218,9 +210,6 @@ object BuiltinIconSource {
 
     suspend fun loadLightPngBytes(context: Context, entry: BuiltinIconEntry): ByteArray? =
         loadBlobAsPng(context, entry.lightBlobId)
-
-    suspend fun loadDarkPngBytes(context: Context, entry: BuiltinIconEntry): ByteArray? =
-        entry.darkBlobId?.let { loadBlobAsPng(context, it) }
 
     private suspend fun loadBlobAsPng(context: Context, blobId: String): ByteArray? =
         withContext(Dispatchers.IO) {

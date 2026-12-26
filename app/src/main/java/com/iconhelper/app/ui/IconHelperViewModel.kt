@@ -115,7 +115,26 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
 
     init {
         viewModelScope.launch {
-            val store = repo.loadStore()
+            repo.clearLegacyDarkVariants()
+            val store = repo.updateStore { st ->
+                val cleaned = st.records.mapValues { (_, rec) ->
+                    if (rec.hasDarkVariant || rec.matchedCountry == "双色") {
+                        rec.copy(
+                            hasDarkVariant = false,
+                            matchedCountry = if (rec.matchedCountry == "双色") "内置" else rec.matchedCountry,
+                        )
+                    } else {
+                        rec
+                    }
+                }
+                val dyn = st.config.dynamicConfig.copy(
+                    calendarAutoDark = false,
+                    clockAutoDark = false,
+                    marketAutoDark = false,
+                    settingsAutoDark = false,
+                )
+                st.copy(config = st.config.copy(dynamicConfig = dyn), records = cleaned)
+            }
             syncProxyPreference(store.config.bypassProxyForSearch)
             val builtinCount = runCatching { BuiltinIconSource.totalCount(app) }.getOrDefault(0)
             _uiState.update { it.copy(config = store.config, builtinTotalCount = builtinCount) }
@@ -227,6 +246,9 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     pkgs.forEach { pkg ->
                         val prev = newRecords[pkg] ?: return@forEach
                         if (!prev.locked && (prev.source == IconSource.NONE || prev.source == IconSource.ITUNES)) {
+                            if (prev.source == IconSource.ITUNES) {
+                                repo.deleteIconFile(pkg)
+                            }
                             newRecords[pkg] = prev.copy(
                                 source = IconSource.DYNAMIC,
                                 matchedTrackName = if (kind.isDynamic) "${kind.displayName}（动态）" else "${kind.displayName}（预置）",
@@ -346,12 +368,10 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update { it.copy(editorBusy = true) }
             try {
                 val lightBytes = BuiltinIconSource.loadLightPngBytes(app, entry)
-                    ?: throw IllegalStateException("读取内置浅色图标失败")
-                val darkBytes = BuiltinIconSource.loadDarkPngBytes(app, entry)
+                    ?: throw IllegalStateException("读取内置图标失败")
                 val analysis = repo.saveBuiltinIcon(
                     packageName = packageName,
                     lightPngBytes = lightBytes,
-                    darkPngBytes = darkBytes,
                     sensitivity = _uiState.value.config.badgeSensitivity,
                 )
                 val updated = repo.updateStore { st ->
@@ -364,11 +384,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 matchedTrackId = null,
                                 matchedTrackName = entry.key,
                                 matchedArtist = "内置主题源",
-                                matchedCountry = if (darkBytes != null) "双色" else "内置",
+                                matchedCountry = "内置",
                                 matchScore = 100,
                                 isDisputed = false,
                                 disputeReason = "",
-                                hasDarkVariant = darkBytes != null,
+                                hasDarkVariant = false,
                                 badgeAnalysis = analysis,
                                 iconUpdatedAt = System.currentTimeMillis(),
                             )
@@ -376,10 +396,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage(
-                    if (darkBytes != null) "已从内置源替换「${item.appName}」（含浅/深色）"
-                    else "已从内置源替换「${item.appName}」",
-                )
+                emitMessage("已从内置源替换「${item.appName}」")
             } catch (e: Exception) {
                 emitMessage("内置源替换失败：${e.message ?: "未知错误"}")
             } finally {
@@ -426,8 +443,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 if (exact != null) {
                                     val light = BuiltinIconSource.loadLightPngBytes(app, exact)
                                     if (light != null) {
-                                        val dark = BuiltinIconSource.loadDarkPngBytes(app, exact)
-                                        val analysis = repo.saveBuiltinIcon(item.packageName, light, dark, sens)
+                                        val analysis = repo.saveBuiltinIcon(item.packageName, light, sens)
                                         val now = System.currentTimeMillis()
                                         pendingMutex.withLock {
                                             pendingUpdates[item.packageName] = { prev ->
@@ -436,11 +452,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                                     matchedTrackId = null,
                                                     matchedTrackName = exact.key,
                                                     matchedArtist = "内置主题源",
-                                                    matchedCountry = if (dark != null) "双色" else "内置",
+                                                    matchedCountry = "内置",
                                                     matchScore = 100,
                                                     isDisputed = false,
                                                     disputeReason = "",
-                                                    hasDarkVariant = dark != null,
+                                                    hasDarkVariant = false,
                                                     badgeAnalysis = analysis,
                                                     iconUpdatedAt = now,
                                                 )
@@ -1279,7 +1295,6 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val store = repo.loadStore()
                 val iconFiles = repo.listWorkspaceIconFiles()
-                val darkFiles = repo.listDarkIconFiles()
                 val aliases = store.records
                     .filterValues { it.packageAliases.isNotEmpty() }
                     .mapValues { it.value.packageAliases }
@@ -1288,7 +1303,6 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     outputUri = outputUri,
                     metadata = store.config.themeMetadata,
                     iconEntries = iconFiles,
-                    darkIconEntries = darkFiles,
                     packageAliases = aliases,
                     dynamicConfig = store.config.dynamicConfig,
                     exportIconSize = store.config.exportIconSize,

@@ -172,7 +172,6 @@ object MtzManager {
         outputUri: Uri,
         metadata: ThemeMetadata,
         iconEntries: Map<String, File>,
-        darkIconEntries: Map<String, File> = emptyMap(),
         packageAliases: Map<String, List<String>>,
         dynamicConfig: DynamicIconConfig = DynamicIconConfig(),
         exportIconSize: Int = 312,
@@ -221,11 +220,9 @@ object MtzManager {
                     )
 
                     val writtenNames = hashSetOf<String>()
-                    val lightBytesByPkg = HashMap<String, ByteArray>(preparedPngs.size)
-                    // Write static icons + automatic default aliases (e.g. Dialer -> incallui/phone/telecom)
+                    // Write static light-mode icons + automatic default aliases (e.g. Dialer -> incallui/phone/telecom)
                     for ((pkg, pngBytes) in preparedPngs) {
                         if (pngBytes.isEmpty()) continue
-                        lightBytesByPkg[pkg] = pngBytes
                         val primaryName = "res/drawable-xxhdpi/$pkg.png"
                         if (writtenNames.add(primaryName)) {
                             izip.addBytes(primaryName, pngBytes, compress = false)
@@ -240,54 +237,6 @@ object MtzManager {
                             if (writtenNames.add(aliasEntry)) {
                                 izip.addBytes(aliasEntry, pngBytes, compress = false)
                                 aliasEntryCount++
-                            }
-                        }
-                    }
-
-                    // Write dual-mode fancy_icons/<pkg>/{1.png, 2.png, manifest.xml} for icons
-                    // replaced from the built-in reference source (unless overridden by DynamicIconKind)
-                    val dynamicPkgs = DynamicIconKind.entries
-                        .filter { DynamicIconEngine.isKindEnabled(it, dynamicConfig) }
-                        .flatMap { listOf(it.primaryPackage) + it.aliasPackages }
-                        .toSet()
-
-                    val validDarkEntries = darkIconEntries
-                        .filter { (pkg, file) ->
-                            validPkgRegex.matches(pkg) &&
-                                !dynamicPkgs.contains(pkg) &&
-                                lightBytesByPkg.containsKey(pkg) &&
-                                file.exists() &&
-                                file.length() > 0L
-                        }
-                    if (validDarkEntries.isNotEmpty()) {
-                        val darkPrepared = coroutineScope {
-                            validDarkEntries.entries.map { (pkg, file) ->
-                                async(Dispatchers.Default) {
-                                    sem.withPermit { pkg to ImageProcessor.resizePngForExport(file, targetSize) }
-                                }
-                            }.awaitAll()
-                        }
-                        val dualManifest = """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<Icon version="1" frameRate="0" width="$targetSize" height="$targetSize" screenWidth="1080">
-    <Image x="0" y="0" w="$targetSize" h="$targetSize" src="1.png" visibility="#__darkmode==0"/>
-    <Image x="0" y="0" w="$targetSize" h="$targetSize" src="2.png" visibility="#__darkmode==1"/>
-</Icon>
-""".toByteArray(Charsets.UTF_8)
-                        for ((pkg, darkBytes) in darkPrepared) {
-                            val lightBytes = lightBytesByPkg[pkg] ?: continue
-                            if (darkBytes.isEmpty()) continue
-                            izip.addDirectory("fancy_icons/$pkg")
-                            val mName = "fancy_icons/$pkg/manifest.xml"
-                            if (writtenNames.add(mName)) {
-                                izip.addBytes(mName, dualManifest, compress = true)
-                            }
-                            val lName = "fancy_icons/$pkg/1.png"
-                            if (writtenNames.add(lName)) {
-                                izip.addBytes(lName, lightBytes, compress = false)
-                            }
-                            val dName = "fancy_icons/$pkg/2.png"
-                            if (writtenNames.add(dName)) {
-                                izip.addBytes(dName, darkBytes, compress = false)
                             }
                         }
                     }
@@ -329,9 +278,19 @@ object MtzManager {
                 }
             }
 
-            // Generate clean Miuix-neutral HyperOS preview images matching reference dimensions
+            // Generate clean full-theme wallpapers & HyperOS preview images matching reference dimensions
+            // so Theme Manager lists the exported `.mtz` directly under 「我的 → 主题」 (full theme)!
             val previewFiles = validEntries.map { it.value }
+            val homeWallpaper = ImageProcessor.generateMinimalWallpaperJpeg(1080, 2400, lockscreenStyle = false)
+            val lockWallpaper = ImageProcessor.generateMinimalWallpaperJpeg(1080, 2400, lockscreenStyle = true)
+            val previewLauncher0 = ImageProcessor.generateLauncherPreviewJpeg(previewFiles, 1080, 2400)
+            val previewLockscreen0 = ImageProcessor.generateLockscreenPreviewJpeg(metadata.title, 1080, 2400)
             val preview0 = ImageProcessor.generatePreviewCollage(previewFiles, 1080, 2400, 4, 7)
+            val preview1 = if (previewFiles.size > 28) {
+                ImageProcessor.generatePreviewCollage(previewFiles.drop(28), 1080, 2400, 4, 7)
+            } else {
+                null
+            }
             val previewSmall = ImageProcessor.generatePreviewCollage(
                 previewFiles.drop(16).ifEmpty { previewFiles },
                 997,
@@ -339,6 +298,12 @@ object MtzManager {
                 4,
                 3,
             )
+
+            // Build harmless minimal valid module ZIPs (`com.miui.home` & `framework-miui-res`)
+            // so HyperOS Theme Manager recognizes this package as a complete theme without altering
+            // system layouts, lockscreen behavior, or UI colors.
+            val emptyHomeModule = buildMinimalThemeModuleZip()
+            val emptyFrameworkModule = buildMinimalThemeModuleZip()
 
             // Use "wt" to guarantee full truncation when overwriting an existing file
             val outputStream = context.contentResolver.openOutputStream(outputUri, "wt")
@@ -349,6 +314,7 @@ object MtzManager {
                 BufferedOutputStream(rawOut, 64 * 1024).use { bos ->
                     SimpleZipWriter(bos).use { ozip ->
                         ozip.addDirectory("preview")
+                        ozip.addDirectory("wallpaper")
                         ozip.addBytes(
                             "description.xml",
                             buildDescriptionXml(metadata).toByteArray(Charsets.UTF_8),
@@ -359,9 +325,19 @@ object MtzManager {
                             buildPluginConfigXml().toByteArray(Charsets.UTF_8),
                             compress = true,
                         )
+                        // Minimal harmless theme modules so Theme Manager classifies this as a full theme
+                        ozip.addBytes("com.miui.home", emptyHomeModule, compress = false)
+                        ozip.addBytes("framework-miui-res", emptyFrameworkModule, compress = false)
                         // Store inner `icons` ZIP directly (zero double-compression, zero data descriptor!)
                         ozip.addFileStored("icons", tempIconsZip)
+                        ozip.addBytes("wallpaper/default_wallpaper.jpg", homeWallpaper, compress = false)
+                        ozip.addBytes("wallpaper/default_lock_wallpaper.jpg", lockWallpaper, compress = false)
+                        ozip.addBytes("preview/preview_launcher_0.jpg", previewLauncher0, compress = false)
+                        ozip.addBytes("preview/preview_lockscreen_0.jpg", previewLockscreen0, compress = false)
                         ozip.addBytes("preview/preview_icons_0.jpg", preview0, compress = false)
+                        if (preview1 != null) {
+                            ozip.addBytes("preview/preview_icons_1.jpg", preview1, compress = false)
+                        }
                         ozip.addBytes("preview/preview_icons_small_0.jpg", previewSmall, compress = false)
                         ozip.close()
                         totalBytes = ozip.bytesWritten
@@ -435,6 +411,20 @@ object MtzManager {
             "        <Point fromX=\"90\" fromY=\"0\" toX=\"94\" toY=\"-4\"/>\r\n" +
             "    </PointsMapping>\r\n" +
             "</IconTransform>\r\n"
+
+    private fun buildMinimalThemeModuleZip(): ByteArray {
+        val baos = java.io.ByteArrayOutputStream()
+        SimpleZipWriter(baos).use { z ->
+            z.addDirectory("res/drawable-xxhdpi")
+            z.addBytes(
+                "theme_values.xml",
+                "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<MIUI_Theme_Values>\n</MIUI_Theme_Values>\n"
+                    .toByteArray(Charsets.UTF_8),
+                compress = true,
+            )
+        }
+        return baos.toByteArray()
+    }
 
     private fun cdata(value: String): String = "<![CDATA[${value.replace("]]>", "]]]]><![CDATA[>")}]]>"
 

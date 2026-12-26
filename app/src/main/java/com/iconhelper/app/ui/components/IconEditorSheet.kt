@@ -871,7 +871,7 @@ private fun BuiltinSourceTabContent(
         } else {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "内置主题源共收录 $totalCount 个图标（含浅/深色双模）。输入关键词（如「拨号」「微信」「com.android」）即可查找并一键替换。",
+                    text = "内置主题源共收录 $totalCount 个浅色单色图标。输入关键词（如「拨号」「微信」「com.android」）即可查找并一键替换。",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(16.dp),
@@ -888,13 +888,9 @@ private fun BuiltinIconRow(
 ) {
     val context = LocalContext.current
     var lightBmp by remember(entry.lightBlobId) { mutableStateOf<ImageBitmap?>(null) }
-    var darkBmp by remember(entry.darkBlobId) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(entry.lightBlobId, entry.darkBlobId) {
+    LaunchedEffect(entry.lightBlobId) {
         lightBmp = BuiltinIconSource.loadPreviewBitmap(context, entry.lightBlobId, 128)?.asImageBitmap()
-        darkBmp = entry.darkBlobId?.let {
-            BuiltinIconSource.loadPreviewBitmap(context, it, 128)?.asImageBitmap()
-        }
     }
 
     Row(
@@ -912,21 +908,7 @@ private fun BuiltinIconRow(
             contentAlignment = Alignment.Center,
         ) {
             lightBmp?.let {
-                Image(bitmap = it, contentDescription = "浅色", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
-        }
-        if (entry.hasDark) {
-            Spacer(Modifier.width(5.dp))
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF1A1A1E)),
-                contentAlignment = Alignment.Center,
-            ) {
-                darkBmp?.let {
-                    Image(bitmap = it, contentDescription = "深色", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                }
+                Image(bitmap = it, contentDescription = entry.label, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
         }
         Spacer(Modifier.width(12.dp))
@@ -947,15 +929,10 @@ private fun BuiltinIconRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (entry.isExactMatch) {
-                StatusTag("精准匹配", AppPalette.Success)
-            }
-            if (entry.hasDark) {
-                StatusTag("浅/深色", MiuixTheme.colorScheme.primary)
-            } else {
-                StatusTag("内置源", MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            }
+        if (entry.isExactMatch) {
+            StatusTag("精准匹配", AppPalette.Success)
+        } else {
+            StatusTag("内置源", MiuixTheme.colorScheme.primary)
         }
     }
 }

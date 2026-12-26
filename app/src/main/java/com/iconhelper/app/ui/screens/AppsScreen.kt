@@ -71,11 +71,13 @@ fun AppsScreen(
     onFilterChange: (AppFilter) -> Unit,
     onScanApps: () -> Unit,
     onBatchMissing: () -> Unit,
+    onRematchAll: () -> Unit,
     onCancelBatch: () -> Unit,
     onOpenEditor: (String, Int) -> Unit,
     onToggleLock: (String) -> Unit,
     onAddCustomPackage: (String, String, String) -> Unit,
 ) {
+    var showRematchDialog by remember { mutableStateOf(false) }
     val filtered = remember(state.items, state.searchQuery, state.appFilter) {
         val q = state.searchQuery.trim().lowercase()
         state.items.filter { item ->
@@ -150,32 +152,74 @@ fun AppsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Button(
-                            onClick = onBatchMissing,
-                            enabled = !state.batch.running,
-                            modifier = Modifier.weight(1f),
-                            insideMargin = PaddingValues(vertical = 10.dp),
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text(
-                                text = if (state.missingCount > 0) "并行补齐 (${state.missingCount})" else "检查更新",
-                                fontSize = 13.sp,
-                                color = MiuixTheme.colorScheme.onPrimary,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                        Button(
-                            onClick = onScanApps,
-                            enabled = !state.scanning && !state.batch.running,
-                            modifier = Modifier.weight(1f),
-                            insideMargin = PaddingValues(vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = if (state.scanning) "扫描中..." else "扫描应用",
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                            )
+                        if (state.missingCount > 0) {
+                            Button(
+                                onClick = onBatchMissing,
+                                enabled = !state.batch.running,
+                                modifier = Modifier.weight(1f),
+                                insideMargin = PaddingValues(vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text(
+                                    text = "补齐 (${state.missingCount})",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                            Button(
+                                onClick = { showRematchDialog = true },
+                                enabled = !state.batch.running,
+                                modifier = Modifier.weight(1f),
+                                insideMargin = PaddingValues(vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = "重新匹配",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            Button(
+                                onClick = onScanApps,
+                                enabled = !state.scanning && !state.batch.running,
+                                modifier = Modifier.weight(0.78f),
+                                insideMargin = PaddingValues(vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = if (state.scanning) "扫描中" else "扫描",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Button(
+                                onClick = { showRematchDialog = true },
+                                enabled = !state.batch.running,
+                                modifier = Modifier.weight(1f),
+                                insideMargin = PaddingValues(vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColorsPrimary(),
+                            ) {
+                                Text(
+                                    text = "重新匹配",
+                                    fontSize = 13.sp,
+                                    color = MiuixTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                            Button(
+                                onClick = onScanApps,
+                                enabled = !state.scanning && !state.batch.running,
+                                modifier = Modifier.weight(1f),
+                                insideMargin = PaddingValues(vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = if (state.scanning) "扫描中..." else "扫描应用",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -321,6 +365,43 @@ fun AppsScreen(
                 onDismissAddDialog()
             },
         )
+    }
+
+    if (showRematchDialog) {
+        val unlockedCount = state.items.count { it.isInstalled && !it.meta.locked }
+        OverlayDialog(
+            show = true,
+            title = "重新匹配全部应用？",
+            summary = "将对 $unlockedCount 个未锁定应用重新开始一次适配（已锁定及系统特殊图标会保留不变）。",
+            onDismissRequest = { showRematchDialog = false },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    text = "取消",
+                    onClick = { showRematchDialog = false },
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        showRematchDialog = false
+                        onRematchAll()
+                    },
+                    insideMargin = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(
+                        text = "开始重新匹配",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
+        }
     }
 }
 

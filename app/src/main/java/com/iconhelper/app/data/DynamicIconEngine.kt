@@ -19,6 +19,12 @@ enum class DynamicIconKind(
 ) {
     CALENDAR("动态日历", "com.android.calendar", listOf("com.miui.calendar", "com.google.android.calendar"), isDynamic = true),
     CLOCK("动态时钟", "com.android.deskclock", listOf("com.miui.clock", "com.google.android.deskclock"), isDynamic = true),
+    DIALER(
+        "拨号 / 电话",
+        "com.android.contacts.activities.TwelveKeyDialer",
+        listOf("com.android.dialer", "com.android.phone", "com.android.incallui", "com.android.server.telecom"),
+        isDynamic = false,
+    ),
     APP_STORE("应用商店", "com.xiaomi.market", listOf("com.xiaomi.market.ui.DefaultLauncherIcon"), isDynamic = false),
     SETTINGS("设置", "com.android.settings", listOf("com.xiaomi.misettings"), isDynamic = false),
 }
@@ -47,6 +53,7 @@ object DynamicIconEngine {
     fun isKindEnabled(kind: DynamicIconKind, cfg: DynamicIconConfig): Boolean = when (kind) {
         DynamicIconKind.CALENDAR -> cfg.calendarEnabled
         DynamicIconKind.CLOCK -> cfg.clockEnabled
+        DynamicIconKind.DIALER -> cfg.dialerEnabled
         DynamicIconKind.APP_STORE -> cfg.marketEnabled
         DynamicIconKind.SETTINGS -> cfg.settingsEnabled
     }
@@ -71,16 +78,14 @@ object DynamicIconEngine {
             DynamicIconKind.CALENDAR -> {
                 files["manifest.xml"] = buildCalendarManifest(cfg).toByteArray(Charsets.UTF_8)
                 copyAsset(context, "$base/1.png")?.let { files["1.png"] = it }
-                copyAsset(context, "$base/2.png")?.let { files["2.png"] = it }
                 for (d in 0..9) {
                     copyAsset(context, "$base/1/d_$d.png")?.let { files["1/d_$d.png"] = it }
-                    copyAsset(context, "$base/2/d_$d.png")?.let { files["2/d_$d.png"] = it }
                 }
             }
 
             DynamicIconKind.CLOCK -> {
                 files["manifest.xml"] = buildClockManifest(cfg).toByteArray(Charsets.UTF_8)
-                listOf("1.png", "2.png", "hora.png", "hora_claro.png", "minutero.png", "minutero_claro.png").forEach { f ->
+                listOf("1.png", "hora_claro.png", "minutero_claro.png").forEach { f ->
                     copyAsset(context, "$base/$f")?.let { files[f] = it }
                 }
                 if (cfg.clockShowSecondHand) {
@@ -88,16 +93,11 @@ object DynamicIconEngine {
                 }
             }
 
-            DynamicIconKind.APP_STORE -> {
-                files["manifest.xml"] = buildStaticDualModeManifest(cfg.marketAutoDark).toByteArray(Charsets.UTF_8)
-                copyAsset(context, "$base/1.png")?.let { files["1.png"] = it }
-                copyAsset(context, "$base/2.png")?.let { files["2.png"] = it }
-            }
-
+            DynamicIconKind.DIALER,
+            DynamicIconKind.APP_STORE,
             DynamicIconKind.SETTINGS -> {
-                files["manifest.xml"] = buildStaticDualModeManifest(cfg.settingsAutoDark).toByteArray(Charsets.UTF_8)
+                files["manifest.xml"] = buildStaticLightManifest().toByteArray(Charsets.UTF_8)
                 copyAsset(context, "$base/1.png")?.let { files["1.png"] = it }
-                copyAsset(context, "$base/2.png")?.let { files["2.png"] = it }
             }
         }
         return files
@@ -120,8 +120,8 @@ object DynamicIconEngine {
         return when (kind) {
             DynamicIconKind.CALENDAR -> renderCalendarFromAssets(context, base, cfg, darkMode, size)
             DynamicIconKind.CLOCK -> renderClockFromAssets(context, base, cfg, darkMode, size)
-            DynamicIconKind.APP_STORE, DynamicIconKind.SETTINGS -> {
-                decodeAssetScaled(context, "$base/${if (darkMode) "2.png" else "1.png"}", size)
+            DynamicIconKind.DIALER, DynamicIconKind.APP_STORE, DynamicIconKind.SETTINGS -> {
+                decodeAssetScaled(context, "$base/1.png", size)
             }
         }
     }
@@ -254,8 +254,8 @@ object DynamicIconEngine {
     private fun buildCalendarManifest(cfg: DynamicIconConfig): String {
         val accent = safeHex(cfg.calendarAccentHex, "#FF3A2E")
         val boldAttr = if (cfg.calendarBoldWeekday) "true" else "false"
-        val bgExpr = if (cfg.calendarAutoDark) "ifelse(#__darkmode==1,'2.png','1.png')" else "'1.png'"
-        val digitExpr = if (cfg.calendarAutoDark) "ifelse(#__darkmode==1,'2/d.png','1/d.png')" else "'1/d.png'"
+        val bgExpr = "'1.png'"
+        val digitExpr = "'1/d.png'"
 
         return if (cfg.calendarBackHomeAnim) {
             """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
@@ -319,9 +319,9 @@ object DynamicIconEngine {
     }
 
     private fun buildClockManifest(cfg: DynamicIconConfig): String {
-        val dialExpr = if (cfg.clockAutoDark) "ifelse(#__darkmode==1,'2.png','1.png')" else "'1.png'"
-        val hourExpr = if (cfg.clockAutoDark) "ifelse(#__darkmode==1,'hora.png','hora_claro.png')" else "'hora_claro.png'"
-        val minExpr = if (cfg.clockAutoDark) "ifelse(#__darkmode==1,'minutero.png','minutero_claro.png')" else "'minutero_claro.png'"
+        val dialExpr = "'1.png'"
+        val hourExpr = "'hora_claro.png'"
+        val minExpr = "'minutero_claro.png'"
         val frameRate = if (cfg.clockShowSecondHand) "60" else "1"
         val secNode = if (cfg.clockShowSecondHand) {
             """
@@ -348,22 +348,12 @@ object DynamicIconEngine {
 """
     }
 
-    private fun buildStaticDualModeManifest(autoDark: Boolean): String {
-        return if (autoDark) {
-            """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<Icon version="1" frameRate="0" width="312" height="312" screenWidth="1080">
-    <Image x="0" y="0" w="312" h="312" src="1.png" visibility="#__darkmode==0"/>
-    <Image x="0" y="0" w="312" h="312" src="2.png" visibility="#__darkmode==1"/>
-</Icon>
-"""
-        } else {
-            """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+    private fun buildStaticLightManifest(): String =
+        """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <Icon version="1" frameRate="0" width="312" height="312" screenWidth="1080">
     <Image x="0" y="0" w="312" h="312" src="1.png"/>
 </Icon>
 """
-        }
-    }
 
     private fun copyAsset(context: Context, path: String): ByteArray? =
         runCatching { context.assets.open(path).use { it.readBytes() } }.getOrNull()

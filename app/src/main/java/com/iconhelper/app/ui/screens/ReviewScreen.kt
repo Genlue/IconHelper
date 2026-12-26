@@ -100,7 +100,7 @@ fun ReviewScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "可从内置主题源匹配（含浅/深色），或使用本机原图裁切",
+                                    text = "可从内置主题源匹配（浅色单色），或使用本机原图裁切",
                                     fontSize = 12.sp,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
