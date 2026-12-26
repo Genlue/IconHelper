@@ -1,6 +1,11 @@
 package com.iconhelper.app.data
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -16,8 +21,9 @@ import kotlin.math.min
  * Queries Apple's iTunes Search/Lookup API and mzstatic CDN using the exact same mechanism
  * as https://icon.yukonga.top/ (HQ-ICON):
  * - Platform: iOS (entity=software, kind=="software")
- * - Region: CN-first with automatic fallback to other regions
- * - Output: 1024px, official rounded corners (`1024x1024ia-100.png`), lossless PNG
+ * - Region: STRICTLY CN-first (with retry on 403/429 & CN storefront path fallback so it never silently drops to HK!)
+ * - Ranking: Parenthesis-aware exact text scoring + local perceptual visual icon similarity (`IconSimilarity`)
+ * - Output: 1024px official rounded PNG (`1024x1024ia-100.png`)
  */
 class ItunesIconClient {
 
@@ -56,7 +62,6 @@ class ItunesIconClient {
         val country: String?,
     )
 
-    /** Matches HQ-ICON `parseAppStoreInput`. */
     fun parseAppStoreInput(input: String): ParsedInput? {
         val value = input.trim()
         if (Regex("^(?:id)?\\d{6,}$", RegexOption.IGNORE_CASE).matches(value)) {
@@ -72,8 +77,10 @@ class ItunesIconClient {
     suspend fun searchByKeywordOrUrl(
         query: String,
         country: String = "cn",
-        limit: Int = 12,
+        limit: Int = 16,
         compareName: String = query,
+        context: Context? = null,
+        installedPackageName: String = "",
     ): List<CandidateIcon> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
@@ -87,8 +94,8 @@ class ItunesIconClient {
             return@withContext emptyList()
         }
 
-        val raw = fetchSearch(trimmed, country, limit)
-        raw.map { result ->
+        val raw = fetchSearchWithRetry(trimmed, country, limit)
+        val base = raw.map { result ->
             val artwork = result.artworkUrl512 ?: result.artworkUrl100.orEmpty()
             CandidateIcon(
                 trackId = result.trackId,
@@ -98,13 +105,17 @@ class ItunesIconClient {
                 genre = result.primaryGenreName,
                 country = country.uppercase(),
                 artworkUrl512 = artwork,
-                matchScore = computeMatchScore(compareName, result.trackName),
+                matchScore = max(
+                    computeMatchScore(trimmed, result.trackName),
+                    computeMatchScore(compareName, result.trackName),
+                ),
             )
-        }.sortedByDescending { it.matchScore }
+        }
+        rerankWithVisualSimilarity(base, context, installedPackageName, preferCnBonus = false)
     }
 
     /**
-     * CN-first multi-region search tailored for an Android app.
+     * Strictly CN-first multi-region search with local visual icon similarity reranking.
      */
     suspend fun searchForApp(
         appName: String,
@@ -112,6 +123,7 @@ class ItunesIconClient {
         customAlias: String,
         preferCnFirst: Boolean = true,
         fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
+        context: Context? = null,
     ): MatchSearchResult = withContext(Dispatchers.IO) {
         val rule = SystemAppAliases.ruleFor(packageName, appName)
         val primaryTerm = customAlias.ifBlank { rule?.searchTerm ?: appName }.trim()
@@ -122,7 +134,7 @@ class ItunesIconClient {
             rule?.fallbackTerm,
         ).distinct()
 
-        // Direct preferred trackId shortcut for super-common CN apps (e.g. WeChat, Alipay, Bilibili)
+        // Direct verified trackId shortcut for official Apple system apps & top CN apps
         if (customAlias.isBlank() && rule?.preferredTrackId != null) {
             val direct = lookupById(rule.preferredTrackId.toString(), rule.preferredCountry)
             if (direct.isNotEmpty()) {
@@ -142,7 +154,7 @@ class ItunesIconClient {
                 add("cn")
             }
             addAll(fallbackRegions)
-            add("cn")
+            if (preferCnFirst) add("cn")
         }.map { it.lowercase() }.distinct()
 
         val collected = linkedMapOf<Long, CandidateIcon>()
@@ -156,11 +168,14 @@ class ItunesIconClient {
             }
         }.filter { it.isNotBlank() }.distinct()
 
-        var bestSoFar: CandidateIcon? = null
+        var foundStrongPrimaryRegion = false
+        val primaryRegion = regions.firstOrNull() ?: "cn"
 
         for (region in regions) {
+            val isCn = region == "cn"
+            val limit = if (isCn) 16 else 8
             for (term in terms) {
-                val results = runCatching { fetchSearch(term, region, 8) }.getOrDefault(emptyList())
+                val results = fetchSearchWithRetry(term, region, limit)
                 for (item in results) {
                     val artwork = item.artworkUrl512 ?: continue
                     val score = compareTargets.maxOf { computeMatchScore(it, item.trackName) }
@@ -175,26 +190,29 @@ class ItunesIconClient {
                         matchScore = score,
                     )
                     val existing = collected[candidate.trackId]
-                    if (existing == null || candidate.matchScore > existing.matchScore) {
+                    if (existing == null ||
+                        candidate.matchScore > existing.matchScore ||
+                        (isCn && existing.country != "CN" && candidate.matchScore >= existing.matchScore - 5)
+                    ) {
                         collected[candidate.trackId] = candidate
                     }
-                    if (bestSoFar == null || candidate.matchScore > bestSoFar.matchScore) {
-                        bestSoFar = candidate
-                    }
                 }
-                if ((bestSoFar?.matchScore ?: 0) >= 88 && (rule?.disputedHint == null || customAlias.isNotBlank())) {
+                // Stop immediately if CN (or rule's preferred region) already returned a strong match!
+                val bestInRegion = collected.values
+                    .filter { it.country.equals(region, ignoreCase = true) }
+                    .maxOfOrNull { it.matchScore } ?: 0
+                if (bestInRegion >= 82 && (region == primaryRegion || isCn) && (rule?.disputedHint == null || customAlias.isNotBlank())) {
+                    foundStrongPrimaryRegion = true
                     break
                 }
             }
-            if ((bestSoFar?.matchScore ?: 0) >= 88 && (rule?.disputedHint == null || customAlias.isNotBlank())) {
-                break
-            }
+            if (foundStrongPrimaryRegion) break
         }
 
         // If known disputed app with suggested alternative terms, collect extra options too
         if (rule != null && rule.suggestedTerms.isNotEmpty() && collected.size < 6) {
             for (alt in rule.suggestedTerms.take(3)) {
-                val altRes = runCatching { fetchSearch(alt, rule.preferredCountry, 2) }.getOrDefault(emptyList())
+                val altRes = fetchSearchWithRetry(alt, rule.preferredCountry, 2)
                 for (item in altRes) {
                     val artwork = item.artworkUrl512 ?: continue
                     collected.putIfAbsent(
@@ -214,64 +232,129 @@ class ItunesIconClient {
             }
         }
 
-        val sorted = collected.values.sortedByDescending { it.matchScore }.take(12)
-        val top = sorted.firstOrNull()
+        val preRanked = collected.values
+            .sortedByDescending { it.matchScore + if (preferCnFirst && it.country == "CN") 8 else 0 }
+            .take(12)
 
+        // Rerank top candidates using local visual icon similarity against the installed Android app!
+        val finalRanked = rerankWithVisualSimilarity(
+            candidates = preRanked,
+            context = context,
+            packageName = packageName,
+            preferCnBonus = preferCnFirst,
+        )
+
+        val top = finalRanked.firstOrNull()
         val disputedHint = if (customAlias.isBlank()) rule?.disputedHint else null
+        val effectiveConfidence = top?.let {
+            if (it.visualScore != null) ((it.matchScore * 0.65f) + (it.visualScore * 0.35f)).toInt()
+            else it.matchScore
+        } ?: 0
+
         val isDisputed = when {
             disputedHint != null -> true
             top == null -> true
             top.matchScore < 68 -> true
+            top.visualScore != null && top.matchScore < 85 && effectiveConfidence < 64 -> true
             else -> false
         }
         val reason = when {
             disputedHint != null -> disputedHint
             top == null -> "App Store 各地区均未找到匹配结果"
-            top.matchScore < 68 -> "最佳匹配「${top.trackName}」置信度较低（${top.matchScore}%），请人工确认"
+            isDisputed -> "最佳匹配「${top.trackName}」(${top.country}) 置信度较低（文本 ${top.matchScore}%${top.visualScore?.let { " · 图标 $it%" }.orEmpty()}），请人工确认"
             else -> ""
         }
 
         MatchSearchResult(
             best = top,
-            candidates = sorted,
+            candidates = finalRanked,
             isDisputed = isDisputed,
             disputeReason = reason,
         )
     }
 
     /**
-     * Downloads the official 1024x1024 rounded PNG icon from Apple's CDN.
-     * Prefers `1024x1024ia-100.png` (direct official rounded PNG), falls back to
-     * `1024x1024ia-100.webp` (converted to PNG) and `1024x1024bb-100.png` (masked with HQ-ICON iOS squircle).
+     * Compares top candidates visually against the installed Android icon (if available).
+     * Runs thumbnail downloads in parallel for speed.
      */
+    private suspend fun rerankWithVisualSimilarity(
+        candidates: List<CandidateIcon>,
+        context: Context?,
+        packageName: String,
+        preferCnBonus: Boolean,
+    ): List<CandidateIcon> {
+        if (candidates.size <= 1 || context == null || packageName.isBlank()) {
+            return candidates.sortedByDescending {
+                it.matchScore + if (preferCnBonus && it.country == "CN") 8 else 0
+            }
+        }
+
+        val targetSig = withContext(Dispatchers.Default) {
+            IconSimilarity.extractFromInstalledApp(context, packageName)
+        } ?: return candidates.sortedByDescending {
+            it.matchScore + if (preferCnBonus && it.country == "CN") 8 else 0
+        }
+
+        // Only visually inspect top 6 candidates to stay blazing fast
+        val toInspect = candidates.take(6)
+        val rest = candidates.drop(6)
+
+        val scoredTop = coroutineScope {
+            toInspect.map { cand ->
+                async(Dispatchers.IO) {
+                    val bytes = downloadBytes(cand.smallThumbUrl()) ?: return@async cand
+                    val candSig = IconSimilarity.extractFromBytes(bytes) ?: return@async cand
+                    val vScore = IconSimilarity.compare(targetSig, candSig)
+                    cand.copy(visualScore = vScore)
+                }
+            }.awaitAll()
+        }
+
+        return (scoredTop + rest).sortedByDescending { cand ->
+            val cnBonus = if (preferCnBonus && cand.country == "CN") 8f else 0f
+            val base = if (cand.visualScore != null) {
+                cand.matchScore * 0.65f + cand.visualScore * 0.35f
+            } else {
+                cand.matchScore.toFloat()
+            }
+            base + cnBonus
+        }
+    }
+
     suspend fun downloadOfficialRoundedPng1024(candidate: CandidateIcon): ByteArray? = withContext(Dispatchers.IO) {
         for (url in candidate.downloadCandidates()) {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 16) IconHelper/1.0")
-                .build()
-            val bytes = runCatching {
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) null else resp.body?.bytes()
-                }
-            }.getOrNull() ?: continue
-
+            val bytes = downloadBytes(url) ?: continue
             if (bytes.isEmpty()) continue
             val isDirectIaPng = url.contains("1024x1024ia-100.png")
             val normalized = ImageProcessor.decodeBytesToPng1024(
                 bytes = bytes,
                 applySquircleMaskIfOpaque = !isDirectIaPng,
+                applyIosHighlight = false,
             )
             if (normalized != null) return@withContext normalized
         }
         null
     }
 
-    private fun lookupById(id: String, country: String): List<CandidateIcon> {
-        val url = "https://itunes.apple.com/lookup?id=$id&country=${country.lowercase()}"
+    private fun downloadBytes(url: String): ByteArray? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 IconHelper/1.0")
+            .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15")
+            .build()
+        return runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.bytes()
+            }
+        }.getOrNull()
+    }
+
+    private fun lookupById(id: String, country: String): List<CandidateIcon> {
+        val c = country.lowercase()
+        val url = "https://itunes.apple.com/lookup?id=$id&country=$c"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15")
+            .header("Accept-Language", if (c == "cn") "zh-CN,zh;q=0.9" else "en-US,en;q=0.9")
             .build()
         return runCatching {
             client.newCall(req).execute().use { resp ->
@@ -296,19 +379,56 @@ class ItunesIconClient {
         }.getOrDefault(emptyList())
     }
 
-    private fun fetchSearch(term: String, country: String, limit: Int): List<ItunesResult> {
+    /**
+     * Fetches App Store search results with retry + alternate CN storefront endpoint
+     * so temporary HTTP 403/429 never causes a silent fallback to HK!
+     */
+    private suspend fun fetchSearchWithRetry(term: String, country: String, limit: Int): List<ItunesResult> {
+        val c = country.lowercase()
         val encoded = URLEncoder.encode(term, "UTF-8")
-        val url = "https://itunes.apple.com/search?term=$encoded&country=${country.lowercase()}&entity=software&limit=${limit.coerceIn(1, 200)}"
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 IconHelper/1.0")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val body = resp.body?.string().orEmpty()
-            val parsed = json.decodeFromString<ItunesResponse>(body)
-            return parsed.results.filter { it.artworkUrl512 != null && it.kind == "software" }
+        val clampedLimit = limit.coerceIn(1, 200)
+        val endpoints = listOf(
+            "https://itunes.apple.com/$c/search?term=$encoded&entity=software&limit=$clampedLimit",
+            "https://itunes.apple.com/search?term=$encoded&country=$c&entity=software&limit=$clampedLimit",
+        )
+        val acceptLang = when (c) {
+            "cn" -> "zh-CN,zh;q=0.9"
+            "hk", "tw" -> "zh-Hant,zh;q=0.9"
+            "jp" -> "ja-JP,ja;q=0.9"
+            "kr" -> "ko-KR,ko;q=0.9"
+            else -> "en-US,en;q=0.9"
         }
+
+        for ((idx, url) in endpoints.withIndex()) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
+                .header("Accept", "application/json")
+                .header("Accept-Language", acceptLang)
+                .build()
+
+            val res = runCatching {
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string().orEmpty()
+                        val parsed = json.decodeFromString<ItunesResponse>(body)
+                        parsed.results.filter { it.artworkUrl512 != null && it.kind == "software" }
+                    } else if (resp.code == 403 || resp.code == 429) {
+                        null // trigger retry on alternate endpoint
+                    } else {
+                        emptyList()
+                    }
+                }
+            }.getOrNull()
+
+            if (res != null && (res.isNotEmpty() || idx == endpoints.lastIndex)) {
+                return res
+            }
+            if (idx < endpoints.lastIndex) {
+                delay(280L)
+            }
+        }
+        return emptyList()
     }
 
     data class MatchSearchResult(
@@ -319,44 +439,83 @@ class ItunesIconClient {
     )
 
     companion object {
+        private val suffixPenaltyWords = listOf(
+            "云盘", "网盘", "极速版", "精简版", "企业版", "专业版", "商户版", "商家版",
+            "车主版", "司机端", "平板版", "pad", "hd", "lite", "pro", "mini", "plus",
+            "校园", "儿童", "青少年", "营业厅助手", "宽带", "和彩云", "国际版",
+        )
+
+        /**
+         * Parenthesis-aware exact/prefix scoring:
+         * - `"中国移动"` vs `"中国移动（手机营业厅）"` -> primary `"中国移动"` == `"中国移动"` => **100**!
+         * - `"中国移动"` vs `"中国移动云盘-全民不限速"` -> primary `"中国移动云盘"` has extra attached suffix `"云盘"` => **72**!
+         */
         fun computeMatchScore(queryRaw: String, titleRaw: String): Int {
-            val q = normalize(queryRaw)
-            val t = normalize(titleRaw)
-            if (q.isEmpty() || t.isEmpty()) return 0
-            if (q == t) return 100
+            val q = normalize(stripParentheticals(queryRaw))
+            val tFull = normalize(titleRaw)
+            val tPrimaryRaw = extractPrimaryTitle(titleRaw)
+            val tPrimary = normalize(tPrimaryRaw)
+            if (q.isEmpty() || tFull.isEmpty()) return 0
 
-            val tPrimary = normalize(titleRaw.substringBefore("-").substringBefore("–").substringBefore("—").substringBefore("：").substringBefore(":").substringBefore("·"))
-            if (tPrimary.isNotEmpty() && q == tPrimary) return 96
+            if (q == tPrimary) return 100
+            if (q == tFull) return 100
 
-            if (tPrimary.isNotEmpty() && (tPrimary.startsWith(q) || q.startsWith(tPrimary))) {
-                val ratio = min(q.length, tPrimary.length).toFloat() / max(q.length, tPrimary.length)
-                return (74 + (ratio * 20)).toInt().coerceIn(72, 94)
-            }
-            if (t.startsWith(q)) {
-                return 86
-            }
-            if (t.contains(q)) {
-                val ratio = q.length.toFloat() / t.length.coerceAtLeast(1)
-                return (62 + (ratio * 24)).toInt().coerceIn(60, 84)
-            }
-            if (q.contains(tPrimary) && tPrimary.length >= 2) {
-                return 70
+            // Check if candidate appends a distinct product-line word directly after query
+            if (tPrimary.startsWith(q) && tPrimary.length > q.length) {
+                val remainder = tPrimary.removePrefix(q)
+                val qContainsRem = normalize(queryRaw).contains(remainder)
+                val isSubProduct = !qContainsRem && suffixPenaltyWords.any { remainder.contains(it, ignoreCase = true) }
+                if (isSubProduct) {
+                    return 68
+                }
+                val ratio = q.length.toFloat() / tPrimary.length
+                return (74 + (ratio * 18)).toInt().coerceIn(72, 92)
             }
 
-            // Character-level Jaccard / Dice overlap for Chinese & mixed names
-            val dist = levenshtein(q, tPrimary.ifEmpty { t })
-            val maxLen = max(q.length, tPrimary.ifEmpty { t }.length)
-            val levScore = ((1f - dist.toFloat() / maxLen) * 85f).toInt()
+            if (q.startsWith(tPrimary) && tPrimary.length >= 2) {
+                val ratio = tPrimary.length.toFloat() / q.length
+                return (70 + (ratio * 18)).toInt().coerceIn(68, 88)
+            }
+
+            if (tFull.startsWith(q)) {
+                return 82
+            }
+            if (tFull.contains(q)) {
+                val ratio = q.length.toFloat() / tFull.length.coerceAtLeast(1)
+                return (58 + (ratio * 22)).toInt().coerceIn(55, 78)
+            }
+
+            val dist = levenshtein(q, tPrimary.ifEmpty { tFull })
+            val maxLen = max(q.length, tPrimary.ifEmpty { tFull }.length)
+            val levScore = ((1f - dist.toFloat() / maxLen) * 80f).toInt()
             val qSet = q.toSet()
-            val tSet = t.toSet()
+            val tSet = tFull.toSet()
             val overlap = qSet.intersect(tSet).size.toFloat() / qSet.size.coerceAtLeast(1)
-            val overlapScore = (overlap * 65f).toInt()
-            return max(levScore, overlapScore).coerceIn(0, 90)
+            val overlapScore = (overlap * 60f).toInt()
+            return max(levScore, overlapScore).coerceIn(0, 82)
+        }
+
+        private fun stripParentheticals(s: String): String {
+            return s.replace(Regex("[（(\\[【][^）)\\]】]*[）)\\]】]"), " ").trim()
+        }
+
+        private fun extractPrimaryTitle(raw: String): String {
+            val noParen = stripParentheticals(raw)
+            return noParen
+                .substringBefore("-")
+                .substringBefore("–")
+                .substringBefore("—")
+                .substringBefore("：")
+                .substringBefore(":")
+                .substringBefore("·")
+                .substringBefore("|")
+                .substringBefore("｜")
+                .trim()
         }
 
         private fun normalize(s: String): String {
             return s.lowercase()
-                .replace(Regex("[\\s\\-_·•()（）\\[\\]【】!！?？.,，。:：/]"), "")
+                .replace(Regex("[\\s\\-_·•()（）\\[\\]【】!！?？.,，。:：/|｜]"), "")
                 .trim()
         }
 

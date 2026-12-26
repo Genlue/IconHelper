@@ -12,6 +12,9 @@ import com.iconhelper.app.data.BadgeDetector
 import com.iconhelper.app.data.BadgeOverride
 import com.iconhelper.app.data.BatchProgress
 import com.iconhelper.app.data.CandidateIcon
+import com.iconhelper.app.data.DynamicIconConfig
+import com.iconhelper.app.data.DynamicIconEngine
+import com.iconhelper.app.data.DynamicIconKind
 import com.iconhelper.app.data.IconMetaRecord
 import com.iconhelper.app.data.IconSource
 import com.iconhelper.app.data.InstalledAppInfo
@@ -162,13 +165,17 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 val newRecords = st.records.toMutableMap()
                 for (info in scanned) {
                     val prev = newRecords[info.packageName]
+                    val dynKind = DynamicIconEngine.kindForPackage(info.packageName)
+                    val isDyn = dynKind != null && DynamicIconEngine.isDynamicEnabled(info.packageName, st.config.dynamicConfig)
                     if (prev == null) {
                         val rule = SystemAppAliases.ruleFor(info.packageName, info.label)
                         newRecords[info.packageName] = IconMetaRecord(
                             packageName = info.packageName,
                             appName = info.label,
-                            isDisputed = rule?.disputedHint != null,
-                            disputeReason = rule?.disputedHint.orEmpty(),
+                            source = if (isDyn) IconSource.DYNAMIC else IconSource.NONE,
+                            matchedTrackName = if (isDyn && dynKind != null) "${dynKind.displayName}（HyperOS 4）" else "",
+                            isDisputed = if (isDyn) false else rule?.disputedHint != null,
+                            disputeReason = if (isDyn) "" else rule?.disputedHint.orEmpty(),
                         )
                     } else if (prev.appName != info.label || prev.extraOnlyInMtz) {
                         newRecords[info.packageName] = prev.copy(
@@ -182,15 +189,21 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     records = newRecords,
                 )
             }
+            // Automatically materialize crisp preview PNGs for enabled dynamic icons (Calendar / Clock)
+            syncDynamicPreviewsInternal(updated.config.dynamicConfig, forceRewrite = false)
             refreshFromStore(updated)
             _uiState.update { it.copy(scanning = false) }
             if (!silent) {
                 emitMessage("已识别 ${scanned.size} 个桌面可见应用")
             }
-            // Automatically fetch obvious matches (skip locked & already-classified disputed apps)
+            // Automatically fetch obvious matches (skip locked, dynamic & already-classified disputed apps)
             if (updated.config.autoMatchAfterScan && !_uiState.value.batch.running) {
                 val hasUnmatched = _uiState.value.items.any {
-                    it.isInstalled && !it.hasIcon && !it.meta.locked && !it.meta.isDisputed
+                    it.isInstalled &&
+                        !it.hasIcon &&
+                        !it.meta.locked &&
+                        !it.meta.isDisputed &&
+                        !DynamicIconEngine.isDynamicEnabled(it.packageName, updated.config.dynamicConfig)
                 }
                 if (hasUnmatched) {
                     startBatchFetch(onlyMissing = true, skipAlreadyDisputed = silent)
@@ -252,6 +265,53 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             val updated = repo.updateStore { it.copy(config = it.config.copy(themeMetadata = meta)) }
             refreshFromStore(updated)
             emitMessage("主题信息已保存")
+        }
+    }
+
+    fun saveDynamicConfig(cfg: DynamicIconConfig) {
+        viewModelScope.launch {
+            val updated = repo.updateStore { st ->
+                val map = st.records.toMutableMap()
+                DynamicIconKind.entries.forEach { kind ->
+                    val enabled = DynamicIconEngine.isKindEnabled(kind, cfg)
+                    val targetPkgs = (listOf(kind.primaryPackage) + kind.aliasPackages).filter { pkg ->
+                        installedCache.any { it.packageName == pkg } || map.containsKey(pkg) || pkg == kind.primaryPackage
+                    }
+                    targetPkgs.forEach { pkg ->
+                        val prev = map[pkg] ?: IconMetaRecord(packageName = pkg, appName = kind.displayName)
+                        if (enabled && !prev.locked) {
+                            map[pkg] = prev.copy(
+                                source = IconSource.DYNAMIC,
+                                matchedTrackName = if (!kind.isDynamic) "${kind.displayName}（参考主题预置）" else "${kind.displayName}（参考主题动态包）",
+                                matchedCountry = if (!kind.isDynamic) "REF" else "DYN",
+                                isDisputed = false,
+                                disputeReason = "",
+                                iconUpdatedAt = System.currentTimeMillis(),
+                            )
+                        } else if (!enabled && prev.source == IconSource.DYNAMIC) {
+                            map[pkg] = prev.copy(source = IconSource.NONE)
+                        }
+                    }
+                }
+                st.copy(config = st.config.copy(dynamicConfig = cfg), records = map)
+            }
+            syncDynamicPreviewsInternal(cfg, forceRewrite = true)
+            refreshFromStore(updated)
+            emitMessage("动态图标配置已保存并更新预览")
+        }
+    }
+
+    private suspend fun syncDynamicPreviewsInternal(cfg: DynamicIconConfig, forceRewrite: Boolean) {
+        val installedPkgs = installedCache.map { it.packageName }.toSet()
+        for (kind in DynamicIconKind.entries) {
+            if (!DynamicIconEngine.isKindEnabled(kind, cfg)) continue
+            val targets = (listOf(kind.primaryPackage) + kind.aliasPackages.filter { installedPkgs.contains(it) }).distinct()
+            for (pkg in targets) {
+                val existing = repo.existingIconPath(pkg)
+                if (forceRewrite || existing == null) {
+                    runCatching { repo.saveDynamicPreview(pkg, kind, cfg) }
+                }
+            }
         }
     }
 
@@ -325,10 +385,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     val cfg = _uiState.value.config
                     itunes.searchForApp(
                         appName = keyword,
-                        packageName = if (keyword == item.effectiveSearchName) packageName else "",
+                        packageName = packageName,
                         customAlias = keyword,
                         preferCnFirst = cfg.preferCnFirst,
                         fallbackRegions = cfg.fallbackRegions,
+                        context = app,
                     ).candidates
                 } else {
                     itunes.searchByKeywordOrUrl(
@@ -336,6 +397,8 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         country = region.lowercase(),
                         limit = 16,
                         compareName = item.appName,
+                        context = app,
+                        installedPackageName = packageName,
                     )
                 }
             }.getOrElse {
@@ -571,7 +634,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
 
-                    if (item.meta.locked) {
+                    if (item.meta.locked || DynamicIconEngine.isDynamicEnabled(item.packageName, cfg.dynamicConfig)) {
                         skippedLocked++
                         return@forEachIndexed
                     }
@@ -583,6 +646,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                             customAlias = item.meta.customAlias,
                             preferCnFirst = cfg.preferCnFirst,
                             fallbackRegions = cfg.fallbackRegions,
+                            context = app,
                         )
                     }.getOrNull()
 
@@ -818,9 +882,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     metadata = store.config.themeMetadata,
                     iconEntries = iconFiles,
                     packageAliases = aliases,
+                    dynamicConfig = store.config.dynamicConfig,
                 )
                 val mb = String.format("%.2f", res.sizeBytes / (1024.0 * 1024.0))
-                emitMessage("导出成功：${res.iconCount} 图标 + ${res.aliasEntryCount} 别名（$mb MB）")
+                val dynCount = DynamicIconEngine.activeDynamicCount(store.config.dynamicConfig)
+                emitMessage("导出成功：${res.iconCount} 静态图标 + $dynCount 动态包 + ${res.aliasEntryCount} 别名（$mb MB）")
             } catch (e: Exception) {
                 emitMessage("导出失败：${e.message ?: "未知错误"}")
             } finally {

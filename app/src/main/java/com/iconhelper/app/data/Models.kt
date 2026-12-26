@@ -8,6 +8,7 @@ enum class IconSource {
     ITUNES,
     LOCAL_IMAGE,
     APP_STYLED,
+    DYNAMIC,
     MTZ_IMPORT,
 }
 
@@ -44,7 +45,12 @@ data class CandidateIcon(
     val country: String,
     val artworkUrl512: String,
     val matchScore: Int = 0,
+    val visualScore: Int? = null,
 ) {
+    fun smallThumbUrl(): String = artworkUrl512
+        .replace("/512x512bb.jpg", "/100x100bb.jpg")
+        .replace("/512x512bb.png", "/100x100bb.png")
+
     fun thumbnailUrl(): String = artworkUrl512
         .replace("/512x512bb.jpg", "/256x256ia-100.png")
         .replace("/512x512bb.png", "/256x256ia-100.png")
@@ -108,6 +114,25 @@ data class ThemeMetadata(
 )
 
 @Serializable
+data class DynamicIconConfig(
+    val calendarEnabled: Boolean = true,
+    val calendarAccentHex: String = "#FF3A2E",
+    val calendarAutoDark: Boolean = true,
+    val calendarBackHomeAnim: Boolean = true,
+    val calendarBoldWeekday: Boolean = true,
+    val clockEnabled: Boolean = true,
+    val clockSecondHandHex: String = "#FF9500",
+    val clockShowSecondHand: Boolean = true,
+    val clockShowTicks: Boolean = true,
+    val clockDarkBezelInLight: Boolean = true,
+    val clockAutoDark: Boolean = true,
+    val marketEnabled: Boolean = true,
+    val marketAutoDark: Boolean = true,
+    val settingsEnabled: Boolean = true,
+    val settingsAutoDark: Boolean = true,
+)
+
+@Serializable
 data class AppConfig(
     val themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
     val preferCnFirst: Boolean = true,
@@ -120,6 +145,7 @@ data class AppConfig(
     val lastMtzCount: Int = 0,
     val lastScanAt: Long = 0L,
     val themeMetadata: ThemeMetadata = ThemeMetadata(),
+    val dynamicConfig: DynamicIconConfig = DynamicIconConfig(),
 )
 
 @Serializable

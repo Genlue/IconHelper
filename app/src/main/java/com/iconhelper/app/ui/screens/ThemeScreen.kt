@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iconhelper.app.data.AppConfig
+import com.iconhelper.app.data.DynamicIconConfig
+import com.iconhelper.app.data.DynamicIconEngine
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
 import com.iconhelper.app.data.ThemeModeOption
@@ -65,6 +67,7 @@ fun ThemeScreen(
     onSaveMetadata: (ThemeMetadata) -> Unit,
     onUpdateConfig: ((AppConfig) -> AppConfig) -> Unit,
     onSetThemeMode: (ThemeModeOption) -> Unit,
+    onOpenDynamicStudio: () -> Unit,
 ) {
     val meta = state.config.themeMetadata
     var title by remember(meta.title) { mutableStateOf(meta.title) }
@@ -221,6 +224,21 @@ fun ThemeScreen(
             }
         }
 
+        // Dynamic / Special System Icons Studio Entry
+        item {
+            SmallTitle(text = "特殊系统图标适配")
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "日历 / 时钟 / 应用商店 / 设置",
+                    summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/4 项 · 含动态 fancy_icons 与参考主题预置",
+                    startAction = {
+                        SettingsIconBadge(MiuixIcons.Symbol.Tags, AppPalette.AccentViolet)
+                    },
+                    onClick = onOpenDynamicStudio,
+                )
+            }
+        }
+
         // Preferences
         item {
             SmallTitle(text = "抓取与识别策略")
@@ -307,7 +325,7 @@ fun ThemeScreen(
                     SettingsIconBadge(MiuixIcons.Symbol.Info, AppPalette.AccentIndigo)
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("IconHelper 1.0.0", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("IconHelper 1.1.0", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             text = "Miuix Liquid Glass · HQ-ICON 圆角 · IconForge macOS27 高光 · HyperOS 4",
                             fontSize = 11.sp,

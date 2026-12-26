@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Clock version="2" frameRate="60" width="512" height="512" screenWidth="1080" useHardwareCanvas="true">
+  
+  <Image align="center" alignV="center" x="256" y="256" w="512" h="512" srcExp="ifelse(#__darkmode==1,'2.png','1.png')" />
+
+  <Image align="center" alignV="center" x="256" y="256" w="512" h="512" 
+         pivotX="256" pivotY="256"
+         srcExp="ifelse(#__darkmode==1,'hora.png','hora_claro.png')" 
+         rotation="#hour12*30+#minute*0.5" />
+
+  <Image align="center" alignV="center" x="256" y="256" w="512" h="512" 
+         pivotX="256" pivotY="256"
+         srcExp="ifelse(#__darkmode==1,'minutero.png','minutero_claro.png')" 
+         rotation="#minute*6" />
+
+  <Image align="center" alignV="center" x="256" y="256" w="512" h="512" 
+         pivotX="256" pivotY="256"
+         src="segundero.png" 
+         rotation="#second*6" />
+
+</Clock>

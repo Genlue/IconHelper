@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- by 酷安@horla -->
+<Icon version="1" frameRate="0" width="312" height="312" screenWidth="1080">
+    <Image x="0" y="0" w="312" h="312" src="1.png" visibility="#__darkmode==0"/>
+    <Image x="0" y="0" w="312" h="312" rotation="#iconAni" src="2.png" visibility="#__darkmode==1"/>
+</Icon>

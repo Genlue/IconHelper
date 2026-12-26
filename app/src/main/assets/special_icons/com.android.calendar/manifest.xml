@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><Icon version="2" width="256" height="256" screenWidth="1080" resDensity="480" useHardwareCanvas="true">
+	<FramerateController name="panel_framerate_controller" loop="false">
+		<ControlPoint frameRate="0" time="0"/>
+		<ControlPoint frameRate="144" time="1"/>
+		<ControlPoint frameRate="144" time="2000"/>
+		<ControlPoint frameRate="0" time="2001"/>
+	</FramerateController>
+
+	<ExternalCommands>
+		<Trigger action="init,present,back_home_cancel,back_home_start"><AnimationCommand target="panel_framerate_controller" command="play"/>
+			<AnimationCommand target="iconAni1" command="play(0,0)"/>
+			<AnimationCommand target="iconAni2" command="play(0,0)"/>
+		</Trigger>
+
+		<Trigger action="back_home_finish">
+			<AnimationCommand target="iconAni1" command="play"/>
+			<AnimationCommand target="iconAni2" command="play"/>
+			<AnimationCommand target="panel_framerate_controller" command="play"/>
+		</Trigger>
+	</ExternalCommands>
+
+	<Var name="iconAni1">
+		<VariableAnimation initPause="true" loop="false">
+			<AniFrame value="1" time="0"/>
+			<AniFrame value="0" time="1" easeType="BackEaseOut"/>
+			<AniFrame value="1" time="800"/>
+		</VariableAnimation>
+	</Var>
+	<Var name="iconAni2">
+		<VariableAnimation initPause="true" loop="false">
+			<AniFrame value="1" time="0"/>
+			<AniFrame value="0" time="1" easeType="BackEaseOut"/>
+			<AniFrame value="1" time="1000"/>
+		</VariableAnimation>
+	</Var>
+
+	<VariableBinders>
+		<BroadcastBinder action="XX_ZZ">
+			<Variable name="__scms" type="number" extra="scms_id"/>
+		</BroadcastBinder>
+	</VariableBinders>
+
+
+	<Var name="Szhi" expression="ifelse(#__darkmode==1**#__scms==0||#__scms==2,'2/d.png',#__scms==1,'1/d.png','1/d.png')" type="string"/>
+	<Var name="Zzz" expression="ifelse(#__darkmode==1**#__scms==0||#__scms==2,'2.png',#__scms==1,'1.png','1.png')" type="string"/>
+	<Var name="HGJ26F45F5H6FHFDF" expression="'file:///sdcard/._ZFAN/'+ifelse(#__darkmode==1**#__scms==0||#__scms==2,'d',#__scms==1,'l','l')+'/'" type="string"/>
+	
+	<Image name="icon4" cornerRadius="58" align="center" alignV="center" x="256/2" y="256/2" w="256" h="256" srcType="Uri" srcExp="@HGJ26F45F5H6FHFDF+'rli4.png"/>
+	<Image name="icon3" cornerRadius="58" align="center" alignV="center" x="256/2" y="256/2" w="256" h="256" srcType="Uri" srcExp="@HGJ26F45F5H6FHFDF+'rli3.png"/>
+	<Image name="icon2" cornerRadius="58" align="center" alignV="center" x="256/2" y="256/2" w="256" h="256" srcType="Uri" srcExp="@HGJ26F45F5H6FHFDF+'rli2.png"/>
+
+	<Image align="center" alignV="center" x="256/2" y="256/2" w="256" h="256" srcExp="@Zzz" visibility="#icon1.bmp_width==0**#icon2.bmp_width==0"/>
+
+	<DateTime align="center" alignV="center" x="256/2" y="0+58*#iconAni2" size="50" bold="true" width="240" marqueeSpeed="30" color="#ffffff" format="EEE" visibility="#icon4.bmp_width}0"/>
+	<DateTime align="center" alignV="center" x="256/2" y="0+58*#iconAni2" size="50" bold="true" width="240" marqueeSpeed="30" color="#007AFE" format="EEE" visibility="#icon3.bmp_width}0"/>
+	<DateTime align="center" alignV="center" x="256/2" y="0+58*#iconAni2" size="50" bold="true" width="240" marqueeSpeed="30" color="#FF3A2E" format="EEE" visibility="#icon2.bmp_width}0"/>
+	<DateTime align="center" alignV="center" x="256/2" y="0+58*#iconAni2" size="50" bold="true" width="240" marqueeSpeed="30" color="#FF3A2E" format="EEE" visibility="#icon2.bmp_width==0**#icon3.bmp_width==0**#icon4.bmp_width==0"/>
+
+
+    <Group align="center" alignV="center" y="0+155*#iconAni1" x="ifelse(#date}9, 256/2-(#rq1.bmp_width+10+#rq2.bmp_width)/2, 256/2-#rq2.bmp_width/2)">
+        <Image name="rq1" alignV="center" srcExp="@Szhi" srcid="#date/10" visibility="#date}9"/>
+        <Image name="rq2" alignV="center" srcExp="@Szhi" srcid="#date%10" x="ifelse(#date}9,#rq1.bmp_width+10,0)" />
+    </Group>
+
+	
+</Icon>

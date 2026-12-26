@@ -123,9 +123,10 @@ object MtzManager {
         metadata: ThemeMetadata,
         iconEntries: Map<String, File>,
         packageAliases: Map<String, List<String>>,
+        dynamicConfig: DynamicIconConfig = DynamicIconConfig(),
     ): ExportResult = withContext(Dispatchers.IO) {
         val validEntries = iconEntries.filterValues { it.exists() && it.length() > 0L }
-        if (validEntries.isEmpty()) {
+        if (validEntries.isEmpty() && !dynamicConfig.calendarEnabled && !dynamicConfig.clockEnabled) {
             throw IllegalStateException("当前没有可导出的图标，请先获取或替换图标")
         }
 
@@ -159,6 +160,36 @@ object MtzManager {
                                 file.inputStream().use { it.copyTo(izos) }
                                 izos.closeEntry()
                                 aliasEntryCount++
+                            }
+                        }
+                    }
+                }
+
+                // Write all 4 special system icons from reference theme pack (`fancy_icons/<pkg>/` + static fallback)
+                for (kind in DynamicIconKind.entries) {
+                    if (!DynamicIconEngine.isKindEnabled(kind, dynamicConfig)) continue
+                    val files = DynamicIconEngine.buildFancyFiles(context, kind, dynamicConfig)
+                    val pkgs = (listOf(kind.primaryPackage) +
+                        kind.aliasPackages +
+                        packageAliases[kind.primaryPackage].orEmpty()).distinct()
+                    for (pkg in pkgs) {
+                        for ((rel, bytes) in files) {
+                            val entryName = "fancy_icons/$pkg/$rel"
+                            if (writtenNames.add(entryName)) {
+                                izos.putNextEntry(ZipEntry(entryName))
+                                izos.write(bytes)
+                                izos.closeEntry()
+                            }
+                        }
+                    }
+                    val fbBytes = DynamicIconEngine.renderPreviewPng1024(context, kind, dynamicConfig, darkMode = false)
+                    if (fbBytes != null) {
+                        for (pkg in pkgs) {
+                            val fbName = "res/drawable-xxhdpi/$pkg.png"
+                            if (writtenNames.add(fbName)) {
+                                izos.putNextEntry(ZipEntry(fbName))
+                                izos.write(fbBytes)
+                                izos.closeEntry()
                             }
                         }
                     }

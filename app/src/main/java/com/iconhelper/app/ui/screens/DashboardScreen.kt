@@ -70,6 +70,7 @@ fun DashboardScreen(
     onNavigateLibrary: (LibraryFilter) -> Unit,
     onNavigateDisputed: (Int) -> Unit,
     onOpenEditor: (String) -> Unit,
+    onOpenDynamicStudio: () -> Unit,
 ) {
     val ratio = if (state.totalCount > 0) state.withIconCount.toFloat() / state.totalCount else 0f
     val percent = (ratio * 100).toInt()
@@ -333,6 +334,14 @@ fun DashboardScreen(
                         SettingsIconBadge(MiuixIcons.Symbol.Tags, AppPalette.AccentRed)
                     },
                     onClick = onDetectBadges,
+                )
+                ArrowPreference(
+                    title = "特殊系统图标（4 项）",
+                    summary = "日历/时钟动态适配 + 应用商店/设置预置图标",
+                    startAction = {
+                        SettingsIconBadge(MiuixIcons.Symbol.GridView, AppPalette.AccentViolet)
+                    },
+                    onClick = onOpenDynamicStudio,
                 )
             }
         }

@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.iconhelper.app.ui.components.AmbientMeshBackground
 import com.iconhelper.app.ui.components.AppPalette
+import com.iconhelper.app.ui.components.DynamicIconsSheet
 import com.iconhelper.app.ui.components.IconEditorSheet
 import com.iconhelper.app.ui.components.NavIcons
 import com.iconhelper.app.ui.components.SymbolIcon
@@ -66,6 +67,7 @@ fun MainScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var disputedSubTab by remember { mutableIntStateOf(0) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showDynamicSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { message ->
@@ -187,6 +189,7 @@ fun MainScreen(
                         selectedTab = 2
                     },
                     onOpenEditor = { pkg -> viewModel.openEditor(pkg) },
+                    onOpenDynamicStudio = { showDynamicSheet = true },
                 )
 
                 1 -> LibraryScreen(
@@ -223,6 +226,7 @@ fun MainScreen(
                     onSaveMetadata = { viewModel.updateThemeMetadata(it) },
                     onUpdateConfig = { viewModel.updateConfig(it) },
                     onSetThemeMode = { viewModel.setThemeMode(it) },
+                    onOpenDynamicStudio = { showDynamicSheet = true },
                 )
             }
         }
@@ -320,6 +324,14 @@ fun MainScreen(
             onLocalImageSelected = { uri, squircle -> editorItem?.let { viewModel.replaceWithLocalImage(it.packageName, uri, squircle) } },
             onGenerateFromInstalled = { editorItem?.let { viewModel.generateFromInstalledAppIcon(it.packageName) } },
             onRemoveIcon = { editorItem?.let { viewModel.removeIcon(it.packageName) } },
+        )
+
+        DynamicIconsSheet(
+            show = showDynamicSheet,
+            backdrop = backdrop,
+            initialConfig = state.config.dynamicConfig,
+            onDismiss = { showDynamicSheet = false },
+            onSave = { cfg -> viewModel.saveDynamicConfig(cfg) },
         )
     }
 }

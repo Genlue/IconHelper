@@ -256,6 +256,7 @@ private fun LibraryIconRow(
                         StatusTag("争议", AppPalette.AccentAmber)
                     }
                     when (item.meta.source) {
+                        IconSource.DYNAMIC -> StatusTag("动态", AppPalette.AccentViolet)
                         IconSource.APP_STYLED -> StatusTag("本机高光圆角", AppPalette.AccentIndigo)
                         IconSource.LOCAL_IMAGE -> StatusTag("本地图", AppPalette.AccentCyan)
                         IconSource.ITUNES -> {

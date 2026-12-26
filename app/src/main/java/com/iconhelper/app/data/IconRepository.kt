@@ -108,6 +108,16 @@ class IconRepository(private val context: Context) {
         saveIconBytesAndAnalyze(packageName, png, sensitivity)
     }
 
+    suspend fun saveDynamicPreview(
+        packageName: String,
+        kind: DynamicIconKind,
+        cfg: DynamicIconConfig,
+    ) = withContext(Dispatchers.IO) {
+        val png = DynamicIconEngine.renderPreviewPng1024(context, kind, cfg, darkMode = false)
+            ?: return@withContext
+        ImageProcessor.savePngFile(iconFileFor(packageName), png)
+    }
+
     fun deleteIconFile(packageName: String) {
         val f = iconFileFor(packageName)
         if (f.exists()) f.delete()

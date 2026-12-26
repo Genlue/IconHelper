@@ -177,6 +177,7 @@ fun IconEditorSheet(
                                 InfiniteProgressIndicator(modifier = Modifier.size(22.dp))
                             }
                             val srcLabel = when (item.meta.source) {
+                                IconSource.DYNAMIC -> "动态图标 · fancy_icons"
                                 IconSource.ITUNES -> "App Store · ${item.meta.matchedCountry}"
                                 IconSource.LOCAL_IMAGE -> "本地图片替换"
                                 IconSource.APP_STYLED -> "本机高光圆角"
@@ -186,6 +187,7 @@ fun IconEditorSheet(
                             StatusTag(
                                 text = srcLabel,
                                 color = when (item.meta.source) {
+                                    IconSource.DYNAMIC -> AppPalette.AccentViolet
                                     IconSource.APP_STYLED -> AppPalette.AccentIndigo
                                     IconSource.LOCAL_IMAGE -> AppPalette.AccentCyan
                                     IconSource.ITUNES -> AppPalette.AccentBlue
@@ -532,8 +534,15 @@ private fun CandidateRow(
         }
         Spacer(Modifier.width(6.dp))
         Column(horizontalAlignment = Alignment.End) {
-            StatusTag(candidate.country, AppPalette.AccentBlue)
-            if (candidate.matchScore > 0) {
+            StatusTag(candidate.country, if (candidate.country == "CN") AppPalette.AccentEmerald else AppPalette.AccentBlue)
+            if (candidate.visualScore != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "文${candidate.matchScore}%·图${candidate.visualScore}%",
+                    fontSize = 9.5.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else if (candidate.matchScore > 0) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "${candidate.matchScore}%",

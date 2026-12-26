@@ -305,16 +305,52 @@ object ImageProcessor {
             return bmp
         }
 
-        // Legacy drawable: match `make_icons_batch12.py` edge-median flattening onto a full-bleed square
+        // Legacy / non-adaptive icon: render at native or target resolution to analyze real coverage & sharpness
+        val intrinsicMax = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight)
+        val isLowRes = intrinsicMax in 1..220
         val tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val tmpCanvas = Canvas(tmp)
         drawable.setBounds(0, 0, size, size)
         drawable.draw(tmpCanvas)
 
-        if (hasTransparentCorners(tmp)) {
-            val fillColor = sampleOpaqueEdgeMedianColor(tmp)
-            canvas.drawColor(fillColor)
-            canvas.drawBitmap(tmp, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        val stats = analyzeIconCoverage(tmp)
+        val needsBackdropCompose = stats.transparentCornerCount >= 2 ||
+            stats.transparentBorderRatio > 0.14f ||
+            stats.contentFillRatio < 0.80f ||
+            isLowRes
+
+        if (needsBackdropCompose) {
+            // Build a seamless, cohesive macOS27-style ambient backdrop (zero harsh seam!)
+            drawSeamlessBackdrop(canvas, tmp, size, stats)
+
+            // Crop tightly to actual visible content bbox so tiny/padded icons never float awkwardly
+            val contentRect = stats.contentBounds
+            val cw = contentRect.width().coerceAtLeast(1)
+            val ch = contentRect.height().coerceAtLeast(1)
+            val maxDim = maxOf(cw, ch)
+            val targetGlyphRatio = if (stats.looksCircularOrShaped || isLowRes) 0.72f else 0.82f
+            val scale = (size * targetGlyphRatio) / maxDim.toFloat()
+            val drawW = cw * scale
+            val drawH = ch * scale
+            val left = (size - drawW) / 2f
+            val top = (size - drawH) / 2f
+            val dst = RectF(left, top, left + drawW, top + drawH)
+
+            // Subtle soft elevation shadow beneath the centered glyph for cohesive depth
+            val alphaMask = runCatching {
+                val cropped = Bitmap.createBitmap(tmp, contentRect.left, contentRect.top, cw, ch)
+                cropped.extractAlpha().also { cropped.recycle() }
+            }.getOrNull()
+            if (alphaMask != null) {
+                val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    color = Color.argb(38, 12, 18, 32)
+                }
+                val shadowDst = RectF(dst.left, dst.top + size * 0.016f, dst.right, dst.bottom + size * 0.016f)
+                canvas.drawBitmap(alphaMask, null, shadowDst, shadowPaint)
+                alphaMask.recycle()
+            }
+
+            canvas.drawBitmap(tmp, contentRect, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         } else {
             canvas.drawBitmap(tmp, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         }
@@ -322,34 +358,140 @@ object ImageProcessor {
         return bmp
     }
 
-    /**
-     * Samples opaque border pixels (6px band scaled) and returns median RGB fill color
-     * matching `make_icons_batch12.py`'s `normalize()` function.
-     */
-    private fun sampleOpaqueEdgeMedianColor(bmp: Bitmap): Int {
-        val s = 64
-        val small = Bitmap.createScaledBitmap(bmp, s, s, false)
-        val rs = mutableListOf<Int>()
-        val gs = mutableListOf<Int>()
-        val bs = mutableListOf<Int>()
-        val band = 6
+    private data class CoverageStats(
+        val transparentCornerCount: Int,
+        val transparentBorderRatio: Float,
+        val contentFillRatio: Float,
+        val contentBounds: Rect,
+        val looksCircularOrShaped: Boolean,
+        val meanLuma: Float,
+        val edgeMedianColor: Int,
+        val hasStrongEdgeColor: Boolean,
+    )
+
+    private fun analyzeIconCoverage(bmp: Bitmap): CoverageStats {
+        val s = 96
+        val small = Bitmap.createScaledBitmap(bmp, s, s, true)
+        var minX = s
+        var minY = s
+        var maxX = 0
+        var maxY = 0
+        var borderTotal = 0
+        var borderTrans = 0
+        var lumaSum = 0.0
+        var lumaCount = 0
+
+        val edgeRs = mutableListOf<Int>()
+        val edgeGs = mutableListOf<Int>()
+        val edgeBs = mutableListOf<Int>()
+
         for (y in 0 until s) {
             for (x in 0 until s) {
-                if (x < band || x >= s - band || y < band || y >= s - band) {
-                    val c = small.getPixel(x, y)
-                    if (Color.alpha(c) > 240) {
-                        rs += Color.red(c)
-                        gs += Color.green(c)
-                        bs += Color.blue(c)
+                val c = small.getPixel(x, y)
+                val a = Color.alpha(c)
+                if (a > 24) {
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                    lumaSum += 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+                    lumaCount++
+                }
+                val isBorder = x < 6 || x >= s - 6 || y < 6 || y >= s - 6
+                if (isBorder) {
+                    borderTotal++
+                    if (a < 210) borderTrans++
+                    else if (a > 235) {
+                        edgeRs += Color.red(c)
+                        edgeGs += Color.green(c)
+                        edgeBs += Color.blue(c)
                     }
                 }
             }
         }
+
+        val corners = listOf(4 to 4, s - 5 to 4, 4 to s - 5, s - 5 to s - 5)
+        val transCorners = corners.count { (x, y) -> Color.alpha(small.getPixel(x, y)) < 200 }
         small.recycle()
-        if (rs.isEmpty()) return Color.WHITE
-        rs.sort(); gs.sort(); bs.sort()
-        val mid = rs.size / 2
-        return Color.rgb(rs[mid], gs[mid], bs[mid])
+
+        val scaleBack = bmp.width.toFloat() / s.toFloat()
+        val rect = if (maxX > minX && maxY > minY) {
+            Rect(
+                (minX * scaleBack).toInt().coerceIn(0, bmp.width - 1),
+                (minY * scaleBack).toInt().coerceIn(0, bmp.height - 1),
+                ((maxX + 1) * scaleBack).toInt().coerceIn(1, bmp.width),
+                ((maxY + 1) * scaleBack).toInt().coerceIn(1, bmp.height),
+            )
+        } else {
+            Rect(0, 0, bmp.width, bmp.height)
+        }
+
+        val fillRatio = maxOf(rect.width(), rect.height()).toFloat() / bmp.width.toFloat()
+        val transBorderRatio = if (borderTotal > 0) borderTrans.toFloat() / borderTotal else 0f
+        val meanLuma = if (lumaCount > 0) (lumaSum / lumaCount).toFloat() else 200f
+
+        val hasEdgeColor = edgeRs.size > 40
+        val medianColor = if (hasEdgeColor) {
+            edgeRs.sort(); edgeGs.sort(); edgeBs.sort()
+            val mid = edgeRs.size / 2
+            Color.rgb(edgeRs[mid], edgeGs[mid], edgeBs[mid])
+        } else {
+            Color.WHITE
+        }
+
+        return CoverageStats(
+            transparentCornerCount = transCorners,
+            transparentBorderRatio = transBorderRatio,
+            contentFillRatio = fillRatio,
+            contentBounds = rect,
+            looksCircularOrShaped = transCorners >= 3,
+            meanLuma = meanLuma,
+            edgeMedianColor = medianColor,
+            hasStrongEdgeColor = hasEdgeColor,
+        )
+    }
+
+    /**
+     * Generates a seamless full-bleed background behind low-res / circular / padded legacy icons:
+     * - If the icon has a solid opaque outer edge color -> extend with a very soft vertical tone shift
+     * - If the icon is a floating transparent logo or circle -> pick a harmonious light pearl or
+     *   dark slate gradient matching the icon's luminance so there is NEVER a harsh seam.
+     */
+    private fun drawSeamlessBackdrop(canvas: Canvas, src: Bitmap, size: Int, stats: CoverageStats) {
+        if (stats.hasStrongEdgeColor && stats.transparentBorderRatio < 0.45f) {
+            val base = stats.edgeMedianColor
+            val topCol = shiftColorBrightness(base, 1.04f)
+            val botCol = shiftColorBrightness(base, 0.94f)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, 0f, 0f, size.toFloat(),
+                    topCol, botCol,
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+            return
+        }
+
+        // Floating/circular icon: clean studio white-pearl (or deep graphite if glyph is very bright)
+        val useDarkCard = stats.meanLuma > 222f
+        val topCol = if (useDarkCard) Color.rgb(44, 46, 54) else Color.rgb(252, 253, 255)
+        val botCol = if (useDarkCard) Color.rgb(24, 26, 32) else Color.rgb(235, 240, 248)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, size.toFloat(),
+                topCol, botCol,
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+    }
+
+    private fun shiftColorBrightness(color: Int, factor: Float): Int {
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
     }
 
     fun decodeBytesToPng1024(
