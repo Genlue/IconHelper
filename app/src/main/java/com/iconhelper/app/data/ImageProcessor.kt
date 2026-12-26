@@ -22,31 +22,39 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 object ImageProcessor {
     const val TARGET_SIZE = 1024
 
-    // Liquid-glass edge gloss parameters tuned for crisp visibility at launcher sizes (312px–1024px)
-    private const val ICONFORGE_REF_SIZE = 256f
-    private const val MACOS27_RIM_WIDTH = 2.6f
-    private const val MACOS27_STRENGTH = 0.94f
-    private const val MACOS27_TOP_STRENGTH = 0.86f
-    private const val MACOS27_BOTTOM_STRENGTH = 0.62f
-    private const val MACOS27_SIDE_FLOOR = 0.15f
-    private const val MACOS27_TOP_DECAY = 50.0f
-    private const val MACOS27_BOTTOM_DECAY = 30.0f
-    private const val MACOS27_ANGLE_DEG = 0.0f
+    // Analytical squircle dual-optical edge gloss parameters (calibrated at 312px reference)
+    private const val GLOSS_REF_SIZE = 312.0
+    private const val GLOSS_SQUIRCLE_N = 4.6
+    private const val GLOSS_TOP_STRENGTH = 0.54
+    private const val GLOSS_BOTTOM_STRENGTH = 0.35
+    private const val GLOSS_WIDTH_PX_312 = 2.9
+    private const val GLOSS_SHARPNESS = 2.3
+    private const val GLOSS_NORMAL_POWER = 1.6
+    private const val GLOSS_SIDE_SHADOW = 0.35
+    private const val GLOSS_ANGLE_DEG = 0.0
+
+    // Derived optical layer constants (dual_optical: OKLab soft bloom + sRGB Screen crisp core + side refraction shadow)
+    private const val GLOSS_SOFT_GAIN = 0.52
+    private const val GLOSS_SOFT_WIDTH_FACTOR = 1.6
+    private const val GLOSS_SOFT_SHARPNESS = 1.8
+    private const val GLOSS_CORE_GAIN = 0.72
+    private const val GLOSS_CORE_WIDTH_FACTOR = 0.65
+    private const val GLOSS_CORE_SHARPNESS_ADD = 0.2
+    private const val GLOSS_SIDE_WIDTH_PX_312 = 2.3
+    private const val GLOSS_SIDE_SHARPNESS = 1.9
+    private const val GLOSS_BOT_NORMAL_FACTOR = 1.05
+    private const val GLOSS_SIDE_NORMAL_POWER = 4.0
 
     private val srgbToLinearLut = FloatArray(256) { i ->
         val c = i / 255f
         if (c <= 0.04045f) c / 12.92f else ((c + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
-    }
-
-    private fun linearToSrgbByte(lin: Float): Int {
-        val c = lin.coerceIn(0f, 1f)
-        val srgb = if (c <= 0.0031308f) c * 12.92f else (1.055f * c.toDouble().pow(1.0 / 2.4).toFloat() - 0.055f)
-        return (srgb * 255f + 0.5f).toInt().coerceIn(0, 255)
     }
 
     /**
@@ -495,136 +503,156 @@ object ImageProcessor {
     }
 
     /**
-     * Liquid-glass linear-space edge gloss bevel.
-     * Shared by local crop, image import, and built-in source icons.
+     * Analytical squircle dual-optical edge gloss (zero binary-threshold jaggies, zero side white bleed):
+     * 1. Soft OKLab perceptual-lightness bloom (keeps saturated colors vivid and dark grays neutral)
+     * 2. Crisp sRGB Screen white specular core along top/bottom edges
+     * 3. Subtle side dark refraction bevel for 3D glass curvature
      */
     internal fun applyEdgeGlossInPlace(bitmap: Bitmap) {
-        val size = bitmap.width
-        val total = size * size
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return
+        val total = w * h
         val pixels = IntArray(total)
-        bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val scale = size.toFloat() / ICONFORGE_REF_SIZE
-        val inf = 1.0e9f
-        val dist = FloatArray(total)
+        val cx = (w - 1) * 0.5
+        val cy = (h - 1) * 0.5
+        val halfX = w * 0.5
+        val halfY = h * 0.5
+        val refScale = min(w, h) / GLOSS_REF_SIZE
+        val invRefScale = 1.0 / refScale
 
-        for (i in 0 until total) {
-            val a = (pixels[i] ushr 24) and 0xFF
-            dist[i] = if (a < 195) 0f else inf
-        }
+        val softWidth = GLOSS_WIDTH_PX_312 * GLOSS_SOFT_WIDTH_FACTOR
+        val coreWidth = max(0.8, GLOSS_WIDTH_PX_312 * GLOSS_CORE_WIDTH_FACTOR)
+        val coreSharp = GLOSS_SHARPNESS + GLOSS_CORE_SHARPNESS_ADD
+        val dTopPow = GLOSS_NORMAL_POWER
+        val dBotPow = GLOSS_NORMAL_POWER * GLOSS_BOT_NORMAL_FACTOR
+        val topSoftScale = GLOSS_TOP_STRENGTH * GLOSS_SOFT_GAIN
+        val botSoftScale = GLOSS_BOTTOM_STRENGTH * GLOSS_SOFT_GAIN
+        val topCoreScale = GLOSS_TOP_STRENGTH * GLOSS_CORE_GAIN
+        val botCoreScale = GLOSS_BOTTOM_STRENGTH * GLOSS_CORE_GAIN
 
-        val borderD = 1.0f * scale
-        for (x in 0 until size) {
-            if (dist[x] > 0f) dist[x] = borderD
-            val bi = (size - 1) * size + x
-            if (dist[bi] > 0f) dist[bi] = borderD
-        }
-        for (y in 0 until size) {
-            val li = y * size
-            if (dist[li] > 0f) dist[li] = borderD
-            val ri = y * size + (size - 1)
-            if (dist[ri] > 0f) dist[ri] = borderD
-        }
+        val rad = Math.toRadians(GLOSS_ANGLE_DEG)
+        val lx = sin(rad)
+        val ly = -cos(rad)
+        val sx = abs(ly)
+        val sy = abs(lx)
 
-        val sqrt2 = 1.4142135f
-        for (y in 0 until size) {
-            val row = y * size
-            for (x in 0 until size) {
-                val i = row + x
-                var best = dist[i]
-                if (best == 0f) continue
-                if (y > 0) {
-                    val up = i - size
-                    var cand = dist[up] + 1f
-                    if (cand < best) best = cand
-                    if (x > 0) {
-                        cand = dist[up - 1] + sqrt2
-                        if (cand < best) best = cand
-                    }
-                    if (x + 1 < size) {
-                        cand = dist[up + 1] + sqrt2
-                        if (cand < best) best = cand
-                    }
-                }
-                if (x > 0) {
-                    val cand = dist[i - 1] + 1f
-                    if (cand < best) best = cand
-                }
-                dist[i] = best
-            }
-        }
-        for (y in size - 1 downTo 0) {
-            val row = y * size
-            for (x in size - 1 downTo 0) {
-                val i = row + x
-                var best = dist[i]
-                if (best == 0f) continue
-                if (y + 1 < size) {
-                    val dn = i + size
-                    var cand = dist[dn] + 1f
-                    if (cand < best) best = cand
-                    if (x > 0) {
-                        cand = dist[dn - 1] + sqrt2
-                        if (cand < best) best = cand
-                    }
-                    if (x + 1 < size) {
-                        cand = dist[dn + 1] + sqrt2
-                        if (cand < best) best = cand
-                    }
-                }
-                if (x + 1 < size) {
-                    val cand = dist[i + 1] + 1f
-                    if (cand < best) best = cand
-                }
-                dist[i] = best
-            }
-        }
+        // Skip deep-interior pixels where all exponential falloffs are < 0.0005 (invisible in 8-bit)
+        val maxCutoffRef = max(softWidth * 3.1, max(coreWidth * 2.8, GLOSS_SIDE_WIDTH_PX_312 * 3.0))
+        val safeInnerX = 1.0 - (maxCutoffRef * refScale / halfX) * 1.18
+        val safeInnerY = 1.0 - (maxCutoffRef * refScale / halfY) * 1.18
+        val innerSqReady = safeInnerX > 0.0 && safeInnerY > 0.0
 
-        val theta = Math.toRadians(MACOS27_ANGLE_DEG.toDouble())
-        val ax = sin(theta).toFloat()
-        val ay = -cos(theta).toFloat()
-        val centre = ICONFORGE_REF_SIZE / 2f
-        val halfExtent = ICONFORGE_REF_SIZE / 2f
-        val reach = halfExtent * (abs(ax) + abs(ay))
-        val invRim = 1f / MACOS27_RIM_WIDTH
-        val invTop = 1f / MACOS27_TOP_DECAY
-        val invBottom = 1f / MACOS27_BOTTOM_DECAY
-        val invScale = 1f / scale
+        for (y in 0 until h) {
+            val py = (y - cy) / halfY
+            val absPyRaw = abs(py)
+            val skipY = innerSqReady && absPyRaw < safeInnerY
+            val ay = max(absPyRaw, 1e-9)
+            val ayNm1 = ay.pow(GLOSS_SQUIRCLE_N - 1.0)
+            val ayn = ayNm1 * ay
+            val dfy = GLOSS_SQUIRCLE_N * sign(py) * ayNm1 / halfY
+            val row = y * w
 
-        for (y in 0 until size) {
-            val py = (y + 0.5f) * invScale - centre
-            val row = y * size
-            for (x in 0 until size) {
+            for (x in 0 until w) {
+                val px = (x - cx) / halfX
+                val absPxRaw = abs(px)
+                if (skipY && absPxRaw < safeInnerX) continue
+
                 val i = row + x
                 val c = pixels[i]
                 val a = (c ushr 24) and 0xFF
-                // Fade smoothly across anti-aliased boundary pixels to avoid chalky white halos
-                // while keeping opaque edge pixels crisp and luminous.
-                val edgeFade = ((a - 185f) / 70f).coerceIn(0f, 1f)
-                if (edgeFade <= 0f) continue
-                val px = (x + 0.5f) * invScale - centre
-                val s = px * ax + py * ay
-                val lit = MACOS27_TOP_STRENGTH * exp(-(reach - s).coerceAtLeast(0f) * invTop)
-                val shade = MACOS27_BOTTOM_STRENGTH * exp(-(reach + s).coerceAtLeast(0f) * invBottom)
-                val band = lit + shade + MACOS27_SIDE_FLOOR
-                if (band <= 0f) continue
-                // Start rim falloff at 0 on the outermost opaque edge (don't penalize by exp(-1))
-                val dRef = (dist[i] * invScale - 1.0f).coerceAtLeast(0f)
-                val rim = exp(-dRef * invRim)
-                if (rim < 1.0e-4f) continue
-                val t = (band * rim * MACOS27_STRENGTH * edgeFade).coerceIn(0f, 1f)
-                if (t <= 0f) continue
+                if (a == 0) continue
 
-                val dstR = srgbToLinearLut[(c ushr 16) and 0xFF]
-                val dstG = srgbToLinearLut[(c ushr 8) and 0xFF]
-                val dstB = srgbToLinearLut[c and 0xFF]
-                val outR = linearToSrgbByte(1f - (1f - dstR) * (1f - t))
-                val outG = linearToSrgbByte(1f - (1f - dstG) * (1f - t))
-                val outB = linearToSrgbByte(1f - (1f - dstB) * (1f - t))
+                val ax = max(absPxRaw, 1e-9)
+                val axNm1 = ax.pow(GLOSS_SQUIRCLE_N - 1.0)
+                val axn = axNm1 * ax
+                val f = axn + ayn
+                val dfx = GLOSS_SQUIRCLE_N * sign(px) * axNm1 / halfX
+                val glen = max(sqrt(dfx * dfx + dfy * dfy), 1e-9)
+
+                val distInPx = (1.0 - f) / glen
+                val d = if (distInPx > 0.0) distInPx * invRefScale else 0.0
+                if (d > maxCutoffRef) continue
+
+                val nx = dfx / glen
+                val ny = dfy / glen
+
+                val dotTop = nx * lx + ny * ly
+                val dTop = if (dotTop > 0.0) dotTop.pow(dTopPow) else 0.0
+                val dBot = if (dotTop < 0.0) (-dotTop).pow(dBotPow) else 0.0
+                val dSide = abs(nx * sx + ny * sy).pow(GLOSS_SIDE_NORMAL_POWER)
+
+                var r = ((c ushr 16) and 0xFF) / 255.0
+                var g = ((c ushr 8) and 0xFF) / 255.0
+                var b = (c and 0xFF) / 255.0
+
+                // Layer 1: Soft OKLab perceptual lightness bloom
+                val softRim = exp(-(d / softWidth).pow(GLOSS_SOFT_SHARPNESS))
+                val tSoft = ((topSoftScale * dTop + botSoftScale * dBot) * softRim).coerceIn(0.0, 1.0)
+                if (tSoft > 1e-4) {
+                    val lr = srgbToLinearLut[(c ushr 16) and 0xFF].toDouble()
+                    val lg = srgbToLinearLut[(c ushr 8) and 0xFF].toDouble()
+                    val lb = srgbToLinearLut[c and 0xFF].toDouble()
+                    val l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb
+                    val m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb
+                    val s = 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb
+                    val lC = Math.cbrt(max(0.0, l))
+                    val mC = Math.cbrt(max(0.0, m))
+                    val sC = Math.cbrt(max(0.0, s))
+                    val okL = 0.2104542553 * lC + 0.7936177850 * mC - 0.0040720468 * sC
+                    val okA = 1.9779984951 * lC - 2.4285922050 * mC + 0.4505937099 * sC
+                    val okB = 0.0259040371 * lC + 0.7827717662 * mC - 0.8086757660 * sC
+                    val okL2 = okL + (1.0 - okL) * tSoft
+                    val cs = ((1.0 - okL2) / max(1.0 - okL, 1e-4)).coerceIn(0.0, 1.0).pow(0.45)
+                    val okA2 = okA * cs
+                    val okB2 = okB * cs
+                    val lo = okL2 + 0.3963377774 * okA2 + 0.2158037573 * okB2
+                    val mo = okL2 - 0.1055613458 * okA2 - 0.0638541728 * okB2
+                    val so = okL2 - 0.0894841775 * okA2 - 1.2914855480 * okB2
+                    val ll = lo * lo * lo
+                    val mm = mo * mo * mo
+                    val ss = so * so * so
+                    val outLr = (4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss).toFloat()
+                    val outLg = (-1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss).toFloat()
+                    val outLb = (-0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss).toFloat()
+                    r = linearToSrgbFloat(outLr)
+                    g = linearToSrgbFloat(outLg)
+                    b = linearToSrgbFloat(outLb)
+                }
+
+                // Layer 2: Crisp sRGB Screen white specular core
+                val coreRim = exp(-(d / coreWidth).pow(coreSharp))
+                val tCore = ((topCoreScale * dTop + botCoreScale * dBot) * coreRim).coerceIn(0.0, 1.0)
+                if (tCore > 1e-4) {
+                    r += (1.0 - r) * tCore
+                    g += (1.0 - g) * tCore
+                    b += (1.0 - b) * tCore
+                }
+
+                // Layer 3: Side dark refraction bevel
+                if (GLOSS_SIDE_SHADOW > 0.0 && dSide > 1e-4) {
+                    val sideRim = exp(-(d / GLOSS_SIDE_WIDTH_PX_312).pow(GLOSS_SIDE_SHARPNESS))
+                    val tDark = (GLOSS_SIDE_SHADOW * dSide * sideRim).coerceIn(0.0, 1.0)
+                    val mul = 1.0 - tDark
+                    r *= mul
+                    g *= mul
+                    b *= mul
+                }
+
+                val outR = (r.coerceIn(0.0, 1.0) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+                val outG = (g.coerceIn(0.0, 1.0) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+                val outB = (b.coerceIn(0.0, 1.0) * 255.0 + 0.5).toInt().coerceIn(0, 255)
                 pixels[i] = (a shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
         }
-        bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    private fun linearToSrgbFloat(lin: Float): Double {
+        val c = lin.coerceIn(0f, 1f).toDouble()
+        return if (c <= 0.0031308) c * 12.92 else 1.055 * c.pow(1.0 / 2.4) - 0.055
     }
 
     /**
