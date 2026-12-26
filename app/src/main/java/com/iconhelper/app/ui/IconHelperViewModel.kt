@@ -105,6 +105,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
 
     private var installedCache: List<InstalledAppInfo> = emptyList()
     private var batchJob: Job? = null
+    private var builtinSearchJob: Job? = null
     private var updateDownloadJob: Job? = null
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -138,6 +139,10 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             syncProxyPreference(store.config.bypassProxyForSearch)
             val builtinCount = runCatching { BuiltinIconSource.totalCount(app) }.getOrDefault(0)
             _uiState.update { it.copy(config = store.config, builtinTotalCount = builtinCount) }
+            // Pre-extract & open built-in pack in background so the very first open renders immediately
+            launch(Dispatchers.IO) {
+                runCatching { BuiltinIconSource.warmUp(app) }
+            }
             scanInstalledApps(silent = true)
             if (store.config.autoCheckUpdate) {
                 checkForUpdates(manual = false)
@@ -303,7 +308,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 editorSearchResults = item?.meta?.suggestions.orEmpty(),
                 editorSearching = false,
                 editorBuiltinResults = emptyList(),
-                editorBuiltinSearching = false,
+                editorBuiltinSearching = item != null,
             )
         }
         // Preload built-in matches (exact match first) so switching to "内置源" is instant
@@ -313,6 +318,8 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun closeEditor() {
+        builtinSearchJob?.cancel()
+        builtinSearchJob = null
         _uiState.update {
             it.copy(
                 editorPackage = null,
@@ -328,7 +335,8 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
 
     fun searchBuiltinForEditor(packageName: String, query: String) {
         val item = _uiState.value.items.find { it.packageName == packageName }
-        viewModelScope.launch {
+        builtinSearchJob?.cancel()
+        builtinSearchJob = viewModelScope.launch {
             _uiState.update { it.copy(editorBuiltinSearching = true) }
             val labels = installedCache.associate { it.packageName to it.label }
             val results = BuiltinIconSource.search(
@@ -346,7 +354,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         preferredKey = packageName,
                         installedLabels = labels,
                         limit = 24,
-                    )
+                    ).ifEmpty { list }
                 } else {
                     list
                 }
@@ -805,6 +813,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
 
     fun replaceWithLocalImage(packageName: String, uri: Uri, transform: LocalIconTransform) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
+        val shouldLock = _uiState.value.config.autoLockManualIcons
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
             try {
@@ -820,7 +829,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         records = st.records + (
                             packageName to prev.copy(
                                 source = IconSource.LOCAL_IMAGE,
-                                locked = true,
+                                locked = if (shouldLock) true else prev.locked,
                                 matchedTrackName = "本地图片",
                                 matchedArtist = "手动替换",
                                 matchedCountry = "LOCAL",
@@ -837,7 +846,10 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已应用本地图片并锁定")
+                if (_uiState.value.editorPackage == packageName) {
+                    closeEditor()
+                }
+                emitMessage(if (shouldLock) "已应用本地图片并锁定" else "已应用本地图片")
             } catch (e: Exception) {
                 emitMessage("处理失败：${e.message ?: "未知错误"}")
             } finally {
@@ -861,6 +873,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val effectiveTransform = transform ?: item.meta.localTransform
+        val shouldLock = lockAfter || _uiState.value.config.autoLockManualIcons
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
             try {
@@ -875,7 +888,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         records = st.records + (
                             packageName to prev.copy(
                                 source = IconSource.APP_STYLED,
-                                locked = if (lockAfter) true else prev.locked,
+                                locked = if (shouldLock) true else prev.locked,
                                 matchedTrackName = "本机裁切（${effectiveTransform.fillMode.label}）",
                                 matchedArtist = item.appName,
                                 matchedCountry = "RAW",
@@ -892,7 +905,10 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已保存「${item.appName}」本机裁切图标")
+                if (_uiState.value.editorPackage == packageName) {
+                    closeEditor()
+                }
+                emitMessage(if (shouldLock) "已保存「${item.appName}」本机裁切图标并锁定" else "已保存「${item.appName}」本机裁切图标")
             } catch (e: Exception) {
                 emitMessage("处理失败：${e.message ?: "未知错误"}")
             } finally {

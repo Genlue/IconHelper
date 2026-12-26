@@ -83,13 +83,16 @@ object ImageProcessor {
         val srcSize = min(source.width, source.height)
         val srcLeft = (source.width - srcSize) / 2
         val srcTop = (source.height - srcSize) / 2
-        val srcRect = Rect(srcLeft, srcTop, srcLeft + srcSize, srcTop + srcSize)
+        val squareRect = Rect(srcLeft, srcTop, srcLeft + srcSize, srcTop + srcSize)
+        val cleanRect = trimOuterEdgeArtifacts(source, squareRect, allowThinWhiteFrameTrim = true)
+        val trimmedEdges = cleanRect != squareRect
         val dstRect = Rect(0, 0, TARGET_SIZE, TARGET_SIZE)
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        val shouldMask = applySquircleMask && !(preserveExistingAlpha && hasTransparentCorners(source))
+        val hasTransCorners = preserveExistingAlpha && hasTransparentCorners(source)
+        val shouldMask = if (trimmedEdges) true else (applySquircleMask && !hasTransCorners)
 
-        canvas.drawBitmap(source, srcRect, dstRect, paint)
+        canvas.drawBitmap(source, cleanRect, dstRect, paint)
         if (shouldMask) {
             applySquircleMaskInPlace(canvas, TARGET_SIZE)
         }
@@ -222,10 +225,17 @@ object ImageProcessor {
             }
 
             else -> {
-                // AUTO_COVER (default): trim transparent outer padding and scale to FILL cleanly —
-                // for rounded-square legacy icons, expand slightly so corners reach past the squircle clip!
-                val crop = findTrimmedContentBounds(source.fullBitmap)
-                val cornerBleedBoost = if (!source.isAdaptive && hasTransparentCorners(source.fullBitmap)) 1.07f else 1.0f
+                // AUTO_COVER (default): trim transparent outer padding AND any hairline contrasting
+                // white border, then scale slightly past the squircle clip so zero white/transparent
+                // seam can appear on the launcher.
+                val trimmed = findTrimmedContentBounds(source.fullBitmap)
+                val crop = trimOuterEdgeArtifacts(source.fullBitmap, trimmed, allowThinWhiteFrameTrim = true)
+                val hasTrans = hasTransparentCorners(source.fullBitmap)
+                val cornerBleedBoost = when {
+                    !source.isAdaptive && hasTrans -> 1.07f
+                    crop != trimmed -> 1.02f
+                    else -> 1.015f
+                }
                 drawBitmapScaledCentered(
                     canvas = canvas,
                     src = source.fullBitmap,
@@ -288,13 +298,13 @@ object ImageProcessor {
     }
 
     /**
-     * Finds the tight bounding box of non-transparent pixels (`alpha > 16`).
-     * Never shrinks an already full-bleed icon; only removes dead transparent padding.
+     * Finds the tight bounding box of opaque content pixels (`alpha > 200`) at high enough
+     * sampling resolution (up to 256px) so faint semi-transparent outer halos never survive.
      */
     private fun findTrimmedContentBounds(bmp: Bitmap): Rect {
         val w = bmp.width
         val h = bmp.height
-        val s = 96
+        val s = min(max(w, h), 256).coerceAtLeast(1)
         val small = if (w == s && h == s) bmp else Bitmap.createScaledBitmap(bmp, s, s, true)
         var minX = s
         var minY = s
@@ -305,7 +315,7 @@ object ImageProcessor {
         for (y in 0 until s) {
             val row = y * s
             for (x in 0 until s) {
-                if ((pixels[row + x] ushr 24) > 16) {
+                if ((pixels[row + x] ushr 24) > 200) {
                     if (x < minX) minX = x
                     if (y < minY) minY = y
                     if (x > maxX) maxX = x
@@ -318,11 +328,146 @@ object ImageProcessor {
 
         val sx = w.toFloat() / s.toFloat()
         val sy = h.toFloat() / s.toFloat()
+        val leftInset = if (minX > 0) 1 else 0
+        val topInset = if (minY > 0) 1 else 0
+        val rightInset = if (maxX < s - 1) 1 else 0
+        val bottomInset = if (maxY < s - 1) 1 else 0
+        val l = (minX * sx).toInt() + leftInset
+        val t = (minY * sy).toInt() + topInset
+        val r = ((maxX + 1) * sx).toInt() - rightInset
+        val b = ((maxY + 1) * sy).toInt() - bottomInset
+        if (r <= l || b <= t) return Rect(0, 0, w, h)
         return Rect(
-            (minX * sx).toInt().coerceIn(0, w - 1),
-            (minY * sy).toInt().coerceIn(0, h - 1),
-            ((maxX + 1) * sx).toInt().coerceIn(1, w),
-            ((maxY + 1) * sy).toInt().coerceIn(1, h),
+            l.coerceIn(0, w - 1),
+            t.coerceIn(0, h - 1),
+            r.coerceIn(1, w),
+            b.coerceIn(1, h),
+        )
+    }
+
+    /**
+     * Trims two common sources of hairline white/transparent borders on icons:
+     * 1. Outer transparent/semi-transparent edge padding (along side midpoints / quarter-points).
+     * 2. Thin contrasting near-white frame around an otherwise non-white icon (leaves genuinely
+     *    white icons like Calendar / Settings completely untouched).
+     */
+    private fun trimOuterEdgeArtifacts(
+        bmp: Bitmap,
+        base: Rect,
+        allowThinWhiteFrameTrim: Boolean,
+    ): Rect {
+        val bw = base.width()
+        val bh = base.height()
+        if (bw < 64 || bh < 64) return base
+
+        val cx = base.centerX().coerceIn(0, bmp.width - 1)
+        val cy = base.centerY().coerceIn(0, bmp.height - 1)
+        val qx1 = (base.left + bw * 0.3f).toInt().coerceIn(0, bmp.width - 1)
+        val qx2 = (base.left + bw * 0.7f).toInt().coerceIn(0, bmp.width - 1)
+        val qy1 = (base.top + bh * 0.3f).toInt().coerceIn(0, bmp.height - 1)
+        val qy2 = (base.top + bh * 0.7f).toInt().coerceIn(0, bmp.height - 1)
+        val maxAlphaPad = (min(bw, bh) * 0.08f).toInt().coerceAtLeast(1)
+
+        fun isOpaqueRow(y: Int): Boolean {
+            val yy = y.coerceIn(0, bmp.height - 1)
+            return Color.alpha(bmp.getPixel(qx1, yy)) >= 245 &&
+                Color.alpha(bmp.getPixel(cx, yy)) >= 245 &&
+                Color.alpha(bmp.getPixel(qx2, yy)) >= 245
+        }
+
+        fun isOpaqueCol(x: Int): Boolean {
+            val xx = x.coerceIn(0, bmp.width - 1)
+            return Color.alpha(bmp.getPixel(xx, qy1)) >= 245 &&
+                Color.alpha(bmp.getPixel(xx, cy)) >= 245 &&
+                Color.alpha(bmp.getPixel(xx, qy2)) >= 245
+        }
+
+        var top = base.top
+        var bottom = base.bottom
+        var left = base.left
+        var right = base.right
+
+        while (top - base.top < maxAlphaPad && top < bottom - 32 && !isOpaqueRow(top)) top++
+        while (base.bottom - bottom < maxAlphaPad && bottom - 1 > top + 32 && !isOpaqueRow(bottom - 1)) bottom--
+        while (left - base.left < maxAlphaPad && left < right - 32 && !isOpaqueCol(left)) left++
+        while (base.right - right < maxAlphaPad && right - 1 > left + 32 && !isOpaqueCol(right - 1)) right--
+
+        // Extra 1px guard when an edge actually had transparent padding so no AA seam remains
+        val maxTrim = max(max(top - base.top, base.bottom - bottom), max(left - base.left, base.right - right))
+        if (maxTrim > 0) {
+            val guard = if (min(bw, bh) >= 256) 2 else 1
+            val uni = (maxTrim + guard).coerceAtMost(maxAlphaPad)
+            top = (base.top + uni).coerceAtMost(base.bottom - 32)
+            bottom = (base.bottom - uni).coerceAtLeast(top + 32)
+            left = (base.left + uni).coerceAtMost(base.right - 32)
+            right = (base.right - uni).coerceAtLeast(left + 32)
+        }
+
+        if (allowThinWhiteFrameTrim) {
+            val curW = right - left
+            val curH = bottom - top
+            val probeDepth = max(4, (min(curW, curH) * 0.04f).toInt())
+            val maxWhiteStrip = max(2, (min(curW, curH) * 0.022f).toInt())
+
+            fun isNearWhite(c: Int): Boolean {
+                val a = Color.alpha(c)
+                if (a < 235) return false
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                return r >= 232 && g >= 232 && b >= 232
+            }
+
+            fun lum(c: Int): Float =
+                0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
+
+            fun rowWhite(y: Int): Boolean {
+                val yy = y.coerceIn(0, bmp.height - 1)
+                return isNearWhite(bmp.getPixel(qx1, yy)) &&
+                    isNearWhite(bmp.getPixel(cx, yy)) &&
+                    isNearWhite(bmp.getPixel(qx2, yy))
+            }
+
+            fun colWhite(x: Int): Boolean {
+                val xx = x.coerceIn(0, bmp.width - 1)
+                return isNearWhite(bmp.getPixel(xx, qy1)) &&
+                    isNearWhite(bmp.getPixel(xx, cy)) &&
+                    isNearWhite(bmp.getPixel(xx, qy2))
+            }
+
+            val allEdgesWhite = rowWhite(top) && rowWhite(bottom - 1) && colWhite(left) && colWhite(right - 1)
+            if (allEdgesWhite) {
+                val nonWhiteSides = listOf(
+                    lum(bmp.getPixel(cx, (top + probeDepth).coerceIn(0, bmp.height - 1))) < 195f,
+                    lum(bmp.getPixel(cx, (bottom - 1 - probeDepth).coerceIn(0, bmp.height - 1))) < 195f,
+                    lum(bmp.getPixel((left + probeDepth).coerceIn(0, bmp.width - 1), cy)) < 195f,
+                    lum(bmp.getPixel((right - 1 - probeDepth).coerceIn(0, bmp.width - 1), cy)) < 195f,
+                ).count { it }
+                if (nonWhiteSides >= 3) {
+                    var wt = 0
+                    while (wt < maxWhiteStrip && rowWhite(top + wt)) wt++
+                    var wb = 0
+                    while (wb < maxWhiteStrip && rowWhite(bottom - 1 - wb)) wb++
+                    var wl = 0
+                    while (wl < maxWhiteStrip && colWhite(left + wl)) wl++
+                    var wr = 0
+                    while (wr < maxWhiteStrip && colWhite(right - 1 - wr)) wr++
+                    val cut = min(max(max(wt, wb), max(wl, wr)) + 1, maxWhiteStrip + 1)
+                    if (wt > 0 && wb > 0 && wl > 0 && wr > 0) {
+                        top = (top + cut).coerceAtMost(bottom - 32)
+                        bottom = (bottom - cut).coerceAtLeast(top + 32)
+                        left = (left + cut).coerceAtMost(right - 32)
+                        right = (right - cut).coerceAtLeast(left + 32)
+                    }
+                }
+            }
+        }
+
+        return Rect(
+            left.coerceIn(0, bmp.width - 1),
+            top.coerceIn(0, bmp.height - 1),
+            right.coerceIn(1, bmp.width),
+            bottom.coerceIn(1, bmp.height),
         )
     }
 
@@ -363,7 +508,7 @@ object ImageProcessor {
 
         for (i in 0 until total) {
             val a = (pixels[i] ushr 24) and 0xFF
-            dist[i] = if (a < 128) 0f else inf
+            dist[i] = if (a < 220) 0f else inf
         }
 
         val borderD = 1.0f * scale
@@ -451,7 +596,10 @@ object ImageProcessor {
                 val i = row + x
                 val c = pixels[i]
                 val a = (c ushr 24) and 0xFF
-                if (a < 128) continue
+                // Smoothly fade edge gloss out on anti-aliased boundary pixels so dark icons
+                // never get a jagged chalky white halo around the squircle contour.
+                val edgeFade = ((a - 190f) / 65f).coerceIn(0f, 1f)
+                if (edgeFade <= 0f) continue
                 val px = (x + 0.5f) * invScale - centre
                 val s = px * ax + py * ay
                 val lit = MACOS27_TOP_STRENGTH * exp(-(reach - s).coerceAtLeast(0f) * invTop)
@@ -461,7 +609,7 @@ object ImageProcessor {
                 val dRef = dist[i] * invScale
                 val rim = exp(-dRef * invRim)
                 if (rim < 1.0e-4f) continue
-                val t = (band * rim * MACOS27_STRENGTH).coerceIn(0f, 1f)
+                val t = (band * rim * MACOS27_STRENGTH * edgeFade * edgeFade).coerceIn(0f, 1f)
                 if (t <= 0f) continue
 
                 val dstR = srgbToLinearLut[(c ushr 16) and 0xFF]

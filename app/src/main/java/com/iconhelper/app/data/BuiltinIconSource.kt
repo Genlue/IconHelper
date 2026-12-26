@@ -3,8 +3,10 @@ package com.iconhelper.app.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,11 +35,13 @@ data class BuiltinIconEntry(
  */
 object BuiltinIconSource {
 
+    private const val TAG = "BuiltinIconSource"
     private const val INDEX_ASSET = "builtin_icons/index.json"
     private const val PACK_ASSET = "builtin_icons/pack.zip"
     private const val PACK_CACHE_NAME = "builtin_pack_v1.zip"
 
-    private val mutex = Mutex()
+    private val indexMutex = Mutex()
+    private val packMutex = Mutex()
     private val previewCache = object : LruCache<String, Bitmap>(96) {}
 
     @Volatile
@@ -46,13 +50,22 @@ object BuiltinIconSource {
     @Volatile
     private var packZipFile: ZipFile? = null
 
+    suspend fun warmUp(context: Context) {
+        val appCtx = context.applicationContext
+        ensureIndex(appCtx)
+        ensurePackFile(appCtx)
+    }
+
     private suspend fun ensureIndex(context: Context): Map<String, String> =
-        indexCache ?: mutex.withLock {
-            indexCache?.let { return@withLock it }
-            withContext(Dispatchers.IO) {
+        indexCache?.takeIf { it.isNotEmpty() } ?: indexMutex.withLock {
+            indexCache?.takeIf { it.isNotEmpty() }?.let { return@withLock it }
+            withContext(Dispatchers.IO + NonCancellable) {
+                val appCtx = context.applicationContext
                 val raw = runCatching {
-                    context.assets.open(INDEX_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                }.getOrElse { "{}" }
+                    appCtx.assets.open(INDEX_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }.onFailure {
+                    Log.e(TAG, "Failed to read $INDEX_ASSET", it)
+                }.getOrNull() ?: return@withContext emptyMap()
                 val map = LinkedHashMap<String, String>(2400)
                 runCatching {
                     val obj = Json.parseToJsonElement(raw).jsonObject
@@ -63,48 +76,75 @@ object BuiltinIconSource {
                             map[key] = light
                         }
                     }
+                }.onFailure {
+                    Log.e(TAG, "Failed to parse $INDEX_ASSET", it)
                 }
-                indexCache = map
+                if (map.isNotEmpty()) {
+                    indexCache = map
+                }
                 map
             }
         }
 
-    private suspend fun ensurePackFile(context: Context): ZipFile? = withContext(Dispatchers.IO) {
-        packZipFile?.let { return@withContext it }
-        mutex.withLock {
+    private suspend fun ensurePackFile(context: Context): ZipFile? =
+        packZipFile ?: packMutex.withLock {
             packZipFile?.let { return@withLock it }
-            val target = File(context.filesDir, PACK_CACHE_NAME)
-            val expectedLen = runCatching {
-                context.assets.openFd(PACK_ASSET).use { it.length }
-            }.getOrDefault(-1L)
-            val needsCopy = !target.exists() || target.length() == 0L ||
-                (expectedLen > 0L && target.length() != expectedLen)
-            if (needsCopy) {
-                // Clean any older versioned builtin pack caches
-                context.filesDir.listFiles { f ->
-                    f.isFile && f.name.startsWith("builtin_pack_") && f.name != PACK_CACHE_NAME
-                }?.forEach { it.delete() }
-                val tmp = File(context.filesDir, "$PACK_CACHE_NAME.tmp")
-                runCatching {
-                    context.assets.open(PACK_ASSET).use { input ->
-                        FileOutputStream(tmp).use { output ->
-                            input.copyTo(output, bufferSize = 64 * 1024)
+            // Run extraction non-cancellably so closing the sheet or switching tabs mid-copy
+            // never aborts initialization or leaves the pack unextracted.
+            withContext(Dispatchers.IO + NonCancellable) {
+                val appCtx = context.applicationContext
+                val target = File(appCtx.filesDir, PACK_CACHE_NAME)
+                val expectedLen = runCatching {
+                    appCtx.assets.openFd(PACK_ASSET).use { it.length }
+                }.getOrDefault(-1L)
+
+                repeat(2) { attempt ->
+                    val needsCopy = attempt > 0 || !target.exists() || target.length() == 0L ||
+                        (expectedLen > 0L && target.length() != expectedLen)
+                    if (needsCopy) {
+                        appCtx.filesDir.listFiles { f ->
+                            f.isFile && f.name.startsWith("builtin_pack_") && f.name != PACK_CACHE_NAME
+                        }?.forEach { it.delete() }
+                        if (attempt > 0 && target.exists()) {
+                            target.delete()
                         }
+                        val tmp = File(appCtx.filesDir, "$PACK_CACHE_NAME.tmp")
+                        val copied = runCatching {
+                            appCtx.assets.open(PACK_ASSET).use { input ->
+                                FileOutputStream(tmp).use { output ->
+                                    input.copyTo(output, bufferSize = 64 * 1024)
+                                    output.flush()
+                                }
+                            }
+                            if (!tmp.renameTo(target)) {
+                                tmp.copyTo(target, overwrite = true)
+                                tmp.delete()
+                            }
+                            true
+                        }.onFailure {
+                            Log.e(TAG, "Failed to extract $PACK_ASSET (attempt ${attempt + 1})", it)
+                            tmp.delete()
+                        }.getOrDefault(false)
+                        if (!copied) return@repeat
                     }
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
+                    val zf = runCatching {
+                        ZipFile(target).also {
+                            if (it.size() <= 0) {
+                                it.close()
+                                error("Empty builtin pack zip")
+                            }
+                        }
+                    }.onFailure {
+                        Log.e(TAG, "Failed to open $PACK_CACHE_NAME (attempt ${attempt + 1})", it)
+                    }.getOrNull()
+                    if (zf != null) {
+                        packZipFile = zf
+                        return@withContext zf
                     }
-                }.onFailure {
-                    tmp.delete()
-                    return@withLock null
                 }
+                null
             }
-            val zf = runCatching { ZipFile(target) }.getOrNull() ?: return@withLock null
-            packZipFile = zf
-            zf
         }
-    }
 
     suspend fun totalCount(context: Context): Int = ensureIndex(context).size
 
@@ -223,11 +263,20 @@ object BuiltinIconSource {
         }
 
     private suspend fun readBlobBytes(context: Context, blobId: String): ByteArray? {
-        val zf = ensurePackFile(context) ?: return null
-        return runCatching {
-            val entry = zf.getEntry("b/$blobId.webp") ?: return null
-            zf.getInputStream(entry).use { it.readBytes() }
-        }.getOrNull()
+        repeat(2) { attempt ->
+            val zf = ensurePackFile(context) ?: return null
+            val bytes = runCatching {
+                synchronized(zf) {
+                    val entry = zf.getEntry("b/$blobId.webp") ?: return@synchronized null
+                    zf.getInputStream(entry).use { it.readBytes() }
+                }
+            }.onFailure {
+                Log.w(TAG, "Read blob $blobId failed (attempt ${attempt + 1}), reopening pack", it)
+                packZipFile = null
+            }.getOrNull()
+            if (bytes != null) return bytes
+        }
+        return null
     }
 
     private fun friendlyLabel(key: String): String {

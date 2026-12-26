@@ -361,7 +361,15 @@ private fun LocalCropTabContent(
     onLocalImageSelected: (Uri, LocalIconTransform) -> Unit,
 ) {
     val context = LocalContext.current
-    var transform by remember(item.packageName) { mutableStateOf(item.meta.localTransform) }
+    var transform by remember(item.packageName) {
+        mutableStateOf(
+            if (item.meta.source == IconSource.APP_STYLED || item.meta.source == IconSource.LOCAL_IMAGE) {
+                item.meta.localTransform
+            } else {
+                item.meta.localTransform.copy(applyEdgeGloss = true)
+            },
+        )
+    }
     var pickedUri by remember(item.packageName) { mutableStateOf<Uri?>(null) }
     var source by remember(item.packageName) { mutableStateOf<ImageProcessor.InstalledIconSource?>(null) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -415,6 +423,36 @@ private fun LocalCropTabContent(
     val previewSizeDp = 168.dp
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Primary actions at top for quick one-tap access
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = { imagePicker.launch("image/*") },
+                modifier = Modifier.weight(1f),
+                insideMargin = PaddingValues(vertical = 12.dp),
+            ) {
+                Text(if (pickedUri != null) "换一张图片" else "选本地图片", fontSize = 13.sp, maxLines = 1)
+            }
+            Button(
+                onClick = {
+                    val uri = pickedUri
+                    if (uri != null) {
+                        onLocalImageSelected(uri, transform)
+                    } else {
+                        onApplyLocalTransform(transform)
+                    }
+                },
+                enabled = source != null,
+                modifier = Modifier.weight(1f),
+                insideMargin = PaddingValues(vertical = 12.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("应用裁切", fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+
         // Live interactive preview with direct pan/zoom gestures
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -572,7 +610,7 @@ private fun LocalCropTabContent(
                         onClick = {
                             transform = LocalIconTransform(
                                 applySquircle = transform.applySquircle,
-                                applyEdgeGloss = false,
+                                applyEdgeGloss = true,
                                 fillMode = transform.fillMode,
                                 bgColorHex = transform.bgColorHex,
                             )
@@ -593,40 +631,10 @@ private fun LocalCropTabContent(
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             SwitchPreference(
                 title = "添加边缘微高光",
-                summary = "默认关闭，避免与原图自带渐变/阴影冲突",
+                summary = "默认开启，为图标边缘添加柔和微高光",
                 checked = transform.applyEdgeGloss,
                 onCheckedChange = { transform = transform.copy(applyEdgeGloss = it) },
             )
-        }
-
-        // Actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Button(
-                onClick = { imagePicker.launch("image/*") },
-                modifier = Modifier.weight(1f),
-                insideMargin = PaddingValues(vertical = 12.dp),
-            ) {
-                Text(if (pickedUri != null) "换一张图片" else "选本地图片", fontSize = 13.sp, maxLines = 1)
-            }
-            Button(
-                onClick = {
-                    val uri = pickedUri
-                    if (uri != null) {
-                        onLocalImageSelected(uri, transform)
-                    } else {
-                        onApplyLocalTransform(transform)
-                    }
-                },
-                enabled = source != null,
-                modifier = Modifier.weight(1f),
-                insideMargin = PaddingValues(vertical = 12.dp),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) {
-                Text("应用裁切", fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
         }
     }
 }
@@ -824,6 +832,12 @@ private fun BuiltinSourceTabContent(
 ) {
     var keyword by remember(item.packageName) { mutableStateOf("") }
 
+    LaunchedEffect(item.packageName) {
+        if (results.isEmpty() && !searching && keyword.isBlank()) {
+            onSearch("")
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -895,9 +909,17 @@ private fun BuiltinIconRow(
 ) {
     val context = LocalContext.current
     var lightBmp by remember(entry.lightBlobId) { mutableStateOf<ImageBitmap?>(null) }
+    var loading by remember(entry.lightBlobId) { mutableStateOf(true) }
 
     LaunchedEffect(entry.lightBlobId) {
-        lightBmp = BuiltinIconSource.loadPreviewBitmap(context, entry.lightBlobId, 128)?.asImageBitmap()
+        loading = true
+        var bmp = BuiltinIconSource.loadPreviewBitmap(context, entry.lightBlobId, 128)?.asImageBitmap()
+        if (bmp == null) {
+            kotlinx.coroutines.delay(180L)
+            bmp = BuiltinIconSource.loadPreviewBitmap(context, entry.lightBlobId, 128)?.asImageBitmap()
+        }
+        lightBmp = bmp
+        loading = false
     }
 
     Row(
@@ -914,8 +936,11 @@ private fun BuiltinIconRow(
                 .background(Color(0xFFECEEF2)),
             contentAlignment = Alignment.Center,
         ) {
-            lightBmp?.let {
-                Image(bitmap = it, contentDescription = entry.label, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            val bmp = lightBmp
+            if (bmp != null) {
+                Image(bitmap = bmp, contentDescription = entry.label, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            } else if (loading) {
+                InfiniteProgressIndicator(modifier = Modifier.size(16.dp))
             }
         }
         Spacer(Modifier.width(12.dp))

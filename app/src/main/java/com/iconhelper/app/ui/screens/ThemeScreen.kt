@@ -334,6 +334,13 @@ fun ThemeScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
+                    title = "裁切 / 选图后自动锁定",
+                    summary = "本机裁切或主动选择本地图片后自动锁定，防止批量匹配覆盖",
+                    checked = state.config.autoLockManualIcons,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(autoLockManualIcons = v) } },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
                     title = "扫描后自动开始匹配",
                     summary = "默认关闭，建议在「应用」页手动点击补齐或重新匹配",
                     checked = state.config.autoMatchAfterScan,

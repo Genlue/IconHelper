@@ -44,7 +44,7 @@ data class LocalIconTransform(
     val fillMode: LocalFillMode = LocalFillMode.AUTO_COVER,
     val bgColorHex: String = "#FFFFFF",
     val applySquircle: Boolean = true,
-    val applyEdgeGloss: Boolean = false,
+    val applyEdgeGloss: Boolean = true,
 )
 
 @Serializable
@@ -163,6 +163,7 @@ data class AppConfig(
     val fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
     val includeSystemApps: Boolean = true,
     val applySquircleOnLocalImport: Boolean = true,
+    val autoLockManualIcons: Boolean = true,
     val autoMatchAfterScan: Boolean = false,
     val bypassProxyForSearch: Boolean = true,
     val autoCheckUpdate: Boolean = true,
