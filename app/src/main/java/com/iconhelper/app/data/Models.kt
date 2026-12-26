@@ -14,6 +14,12 @@ enum class IconSource {
 }
 
 @Serializable
+enum class IconSearchSource(val label: String, val shortLabel: String) {
+    JIEJINGKU("捷径库 (jiejingku)", "捷径库"),
+    HQ_ICON("HQ-ICON (yukonga)", "HQ-ICON"),
+}
+
+@Serializable
 enum class BadgeOverride {
     AUTO,
     MANUAL_CLEAN,
@@ -94,6 +100,17 @@ data class CandidateIcon(
         urls += artworkUrl512
         return urls.distinct()
     }
+
+    /**
+     * Exact jiejingku.net/icon download URLs: strictly prefers 1024px flat iOS `bb` asset,
+     * falling back to 512px `bb`. Always clipped with our official iOS SquirclePath.
+     */
+    fun jiejingkuDownloadCandidates(): List<String> = buildList {
+        if (artworkUrl512.contains("512x512")) {
+            add(artworkUrl512.replace("512x512", "1024x1024"))
+        }
+        add(artworkUrl512)
+    }.distinct()
 }
 
 /**
@@ -159,6 +176,8 @@ data class DynamicIconConfig(
 @Serializable
 data class AppConfig(
     val themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
+    val iconSearchSource: IconSearchSource = IconSearchSource.JIEJINGKU,
+    val applyGlossOnJiejingku: Boolean = true,
     val preferCnFirst: Boolean = true,
     val fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
     val includeSystemApps: Boolean = true,

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.iconhelper.app.BuildConfig
 import com.iconhelper.app.data.AppConfig
 import com.iconhelper.app.data.DynamicIconEngine
+import com.iconhelper.app.data.IconSearchSource
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
 import com.iconhelper.app.data.ThemeModeOption
@@ -310,8 +311,43 @@ fun ThemeScreen(
 
         // Strategy & Performance
         item {
-            SmallTitle(text = "识别与并行性能")
+            SmallTitle(text = "图标搜索源与并行性能")
             Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "默认搜索源（优先 iOS · 1024px）",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconSearchSource.entries.forEach { src ->
+                            FilterChipPill(
+                                label = if (src == IconSearchSource.JIEJINGKU) "捷径库 (推荐)" else src.shortLabel,
+                                selected = state.config.iconSearchSource == src,
+                                onClick = { onUpdateConfig { it.copy(iconSearchSource = src) } },
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (state.config.iconSearchSource == IconSearchSource.JIEJINGKU)
+                            "jiejingku.net：CN / US / JP 三源，优先 CN 与 1024px iOS 原图（不含 mac 小尺寸版）"
+                        else
+                            "icon.yukonga.top：CN / US / HK / TW / JP / KR，优先官方 1024px 圆角 PNG",
+                        fontSize = 11.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = "捷径库图标叠加高光",
+                    summary = "默认开启，捷径库原图通常无自带高光，自动叠加双层光学高光",
+                    checked = state.config.applyGlossOnJiejingku,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(applyGlossOnJiejingku = v) } },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SliderPreference(
                     title = "并行抓取线程数（${state.config.parallelWorkers}）",
                     value = state.config.parallelWorkers.toFloat(),
@@ -328,7 +364,10 @@ fun ThemeScreen(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     title = "优先搜索 CN 国区",
-                    summary = "无匹配时自动回退 US / HK / TW / JP",
+                    summary = if (state.config.iconSearchSource == IconSearchSource.JIEJINGKU)
+                        "无匹配时自动回退 US / JP"
+                    else
+                        "无匹配时自动回退 US / HK / TW / JP",
                     checked = state.config.preferCnFirst,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(preferCnFirst = v) } },
                 )

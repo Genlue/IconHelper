@@ -19,6 +19,7 @@ import com.iconhelper.app.data.DynamicIconConfig
 import com.iconhelper.app.data.DynamicIconEngine
 import com.iconhelper.app.data.DynamicIconKind
 import com.iconhelper.app.data.IconMetaRecord
+import com.iconhelper.app.data.IconSearchSource
 import com.iconhelper.app.data.IconSource
 import com.iconhelper.app.data.InstalledAppInfo
 import com.iconhelper.app.data.InstalledAppsScanner
@@ -752,7 +753,12 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun searchCandidatesForEditor(packageName: String, keyword: String, region: String) {
+    fun searchCandidatesForEditor(
+        packageName: String,
+        keyword: String,
+        region: String,
+        source: IconSearchSource = _uiState.value.config.iconSearchSource,
+    ) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(editorSearching = true) }
@@ -765,6 +771,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         customAlias = keyword,
                         preferCnFirst = cfg.preferCnFirst,
                         fallbackRegions = cfg.fallbackRegions,
+                        source = source,
                         context = app,
                     ).candidates
                 } else {
@@ -788,14 +795,25 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun applyCandidate(packageName: String, candidate: CandidateIcon, lockAfter: Boolean = false) {
+    fun applyCandidate(
+        packageName: String,
+        candidate: CandidateIcon,
+        lockAfter: Boolean = false,
+        source: IconSearchSource = _uiState.value.config.iconSearchSource,
+        applyGlossOverride: Boolean? = null,
+    ) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
+        val cfg = _uiState.value.config
+        val applyGloss = applyGlossOverride ?: cfg.applyGlossOnJiejingku
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
             try {
-                val png = itunes.downloadOfficialRoundedPng1024(candidate)
-                    ?: throw IllegalStateException("下载 1024px 图标失败")
-                val analysis = repo.saveIconBytesAndAnalyze(packageName, png, _uiState.value.config.badgeSensitivity)
+                val png = itunes.downloadIconPng1024(
+                    candidate = candidate,
+                    source = source,
+                    applyGlossOnJiejingku = applyGloss,
+                ) ?: throw IllegalStateException("下载 1024px 图标失败")
+                val analysis = repo.saveIconBytesAndAnalyze(packageName, png, cfg.badgeSensitivity)
                 val updated = repo.updateStore { st ->
                     val prev = st.records[packageName] ?: item.meta
                     st.copy(
@@ -819,7 +837,8 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已应用「${candidate.trackName}」(${candidate.country})")
+                val glossNote = if (source == IconSearchSource.JIEJINGKU && applyGloss) " · 高光" else ""
+                emitMessage("已应用「${candidate.trackName}」(${source.shortLabel}·${candidate.country}$glossNote)")
             } catch (e: Exception) {
                 emitMessage("替换失败：${e.message ?: "未知错误"}")
             } finally {
@@ -1056,6 +1075,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                             customAlias = item.meta.customAlias,
                                             preferCnFirst = cfg.preferCnFirst,
                                             fallbackRegions = cfg.fallbackRegions,
+                                            source = cfg.iconSearchSource,
                                             context = app,
                                         )
                                     }.getOrNull()
@@ -1078,7 +1098,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                                 }
                                             }
                                         } else {
-                                            val png = itunes.downloadOfficialRoundedPng1024(top)
+                                            val png = itunes.downloadIconPng1024(
+                                                candidate = top,
+                                                source = cfg.iconSearchSource,
+                                                applyGlossOnJiejingku = cfg.applyGlossOnJiejingku,
+                                            )
                                             if (png != null) {
                                                 val analysis = repo.saveIconBytesAndAnalyze(
                                                     packageName = item.packageName,

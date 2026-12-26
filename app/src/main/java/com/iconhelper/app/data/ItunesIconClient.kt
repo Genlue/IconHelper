@@ -157,6 +157,7 @@ class ItunesIconClient {
         customAlias: String,
         preferCnFirst: Boolean = true,
         fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
+        source: IconSearchSource = IconSearchSource.JIEJINGKU,
         context: Context? = null,
     ): MatchSearchResult = withContext(Dispatchers.IO) {
         val rule = SystemAppAliases.ruleFor(packageName, appName)
@@ -168,9 +169,20 @@ class ItunesIconClient {
             rule?.fallbackTerm,
         ).distinct()
 
+        val allowedFallback = if (source == IconSearchSource.JIEJINGKU) {
+            listOf("us", "jp")
+        } else {
+            fallbackRegions
+        }
+
         // Direct verified trackId shortcut for official Apple system apps & top CN apps
         if (customAlias.isBlank() && rule?.preferredTrackId != null) {
-            val direct = lookupById(rule.preferredTrackId.toString(), rule.preferredCountry)
+            val lookupCountry = if (source == IconSearchSource.JIEJINGKU && rule.preferredCountry.lowercase() !in JIEJINGKU_REGIONS) {
+                "cn"
+            } else {
+                rule.preferredCountry
+            }
+            val direct = lookupById(rule.preferredTrackId.toString(), lookupCountry)
             if (direct.isNotEmpty()) {
                 return@withContext MatchSearchResult(
                     best = direct.first().copy(matchScore = 100),
@@ -183,11 +195,16 @@ class ItunesIconClient {
 
         val regions = buildList {
             if (rule != null && customAlias.isBlank()) {
-                add(rule.preferredCountry)
+                val pref = rule.preferredCountry.lowercase()
+                if (source != IconSearchSource.JIEJINGKU || pref in JIEJINGKU_REGIONS) {
+                    add(pref)
+                } else if (preferCnFirst) {
+                    add("cn")
+                }
             } else if (preferCnFirst) {
                 add("cn")
             }
-            addAll(fallbackRegions)
+            addAll(allowedFallback)
             if (preferCnFirst) add("cn")
         }.map { it.lowercase() }.distinct()
 
@@ -388,6 +405,27 @@ class ItunesIconClient {
         }
     }
 
+    suspend fun downloadIconPng1024(
+        candidate: CandidateIcon,
+        source: IconSearchSource,
+        applyGlossOnJiejingku: Boolean = true,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        if (source == IconSearchSource.JIEJINGKU) {
+            for (url in candidate.jiejingkuDownloadCandidates()) {
+                val bytes = downloadBytes(url) ?: continue
+                if (bytes.isEmpty()) continue
+                val normalized = ImageProcessor.decodeBytesToPng1024(
+                    bytes = bytes,
+                    applySquircleMaskIfOpaque = true,
+                    applyIosHighlight = applyGlossOnJiejingku,
+                )
+                if (normalized != null) return@withContext normalized
+            }
+            return@withContext null
+        }
+        downloadOfficialRoundedPng1024(candidate)
+    }
+
     suspend fun downloadOfficialRoundedPng1024(candidate: CandidateIcon): ByteArray? = withContext(Dispatchers.IO) {
         for (url in candidate.downloadCandidates()) {
             val bytes = downloadBytes(url) ?: continue
@@ -517,6 +555,7 @@ class ItunesIconClient {
     )
 
     companion object {
+        val JIEJINGKU_REGIONS = setOf("cn", "us", "jp")
         const val VISUAL_MISMATCH_HARD = 42
         const val VISUAL_MISMATCH_BORDERLINE = 52
         const val VISUAL_MISMATCH_SHORT_QUERY = 56

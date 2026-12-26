@@ -62,6 +62,7 @@ import com.iconhelper.app.data.BadgeOverride
 import com.iconhelper.app.data.BuiltinIconEntry
 import com.iconhelper.app.data.BuiltinIconSource
 import com.iconhelper.app.data.CandidateIcon
+import com.iconhelper.app.data.IconSearchSource
 import com.iconhelper.app.data.IconSource
 import com.iconhelper.app.data.ImageProcessor
 import com.iconhelper.app.data.LocalFillMode
@@ -99,14 +100,17 @@ fun IconEditorSheet(
     searchResults: List<CandidateIcon>,
     builtinResults: List<BuiltinIconEntry>,
     builtinTotalCount: Int,
+    defaultSearchSource: IconSearchSource,
+    applyGlossOnJiejingku: Boolean,
+    onToggleGlossOnJiejingku: (Boolean) -> Unit,
     applyGlossOnBuiltin: Boolean,
     onToggleGlossOnBuiltin: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onToggleLock: () -> Unit,
     onSetBadgeOverride: (BadgeOverride, String) -> Unit,
     onSaveAlias: (String, String) -> Unit,
-    onSearch: (keyword: String, region: String) -> Unit,
-    onApplyCandidate: (CandidateIcon) -> Unit,
+    onSearch: (keyword: String, region: String, source: IconSearchSource) -> Unit,
+    onApplyCandidate: (CandidateIcon, source: IconSearchSource, applyGloss: Boolean) -> Unit,
     onSearchBuiltin: (keyword: String) -> Unit,
     onApplyBuiltin: (BuiltinIconEntry, Boolean) -> Unit,
     onApplyLocalTransform: (LocalIconTransform) -> Unit,
@@ -212,6 +216,9 @@ fun IconEditorSheet(
                     item = item,
                     searching = searching,
                     searchResults = searchResults,
+                    defaultSearchSource = defaultSearchSource,
+                    applyGlossOnJiejingku = applyGlossOnJiejingku,
+                    onToggleGlossOnJiejingku = onToggleGlossOnJiejingku,
                     onSearch = onSearch,
                     onApplyCandidate = onApplyCandidate,
                 )
@@ -249,11 +256,42 @@ private fun SearchTabContent(
     item: AppIconItem,
     searching: Boolean,
     searchResults: List<CandidateIcon>,
-    onSearch: (String, String) -> Unit,
-    onApplyCandidate: (CandidateIcon) -> Unit,
+    defaultSearchSource: IconSearchSource,
+    applyGlossOnJiejingku: Boolean,
+    onToggleGlossOnJiejingku: (Boolean) -> Unit,
+    onSearch: (String, String, IconSearchSource) -> Unit,
+    onApplyCandidate: (CandidateIcon, IconSearchSource, Boolean) -> Unit,
 ) {
     var searchKeyword by remember(item.packageName) { mutableStateOf(item.effectiveSearchName) }
+    var selectedSource by remember(item.packageName, defaultSearchSource) { mutableStateOf(defaultSearchSource) }
     var selectedRegion by remember(item.packageName) { mutableStateOf("auto") }
+
+    val regions = remember(selectedSource) {
+        if (selectedSource == IconSearchSource.JIEJINGKU) {
+            listOf(
+                "auto" to "CN优先",
+                "cn" to "CN",
+                "us" to "US",
+                "jp" to "JP",
+            )
+        } else {
+            listOf(
+                "auto" to "CN优先",
+                "cn" to "CN",
+                "us" to "US",
+                "hk" to "HK",
+                "tw" to "TW",
+                "jp" to "JP",
+                "kr" to "KR",
+            )
+        }
+    }
+
+    LaunchedEffect(selectedSource) {
+        if (regions.none { it.first == selectedRegion }) {
+            selectedRegion = "auto"
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -271,7 +309,7 @@ private fun SearchTabContent(
                 modifier = Modifier.weight(1f),
             )
             Button(
-                onClick = { onSearch(searchKeyword, selectedRegion) },
+                onClick = { onSearch(searchKeyword, selectedRegion, selectedSource) },
                 insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
@@ -284,16 +322,45 @@ private fun SearchTabContent(
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val regions = listOf(
-                "auto" to "CN优先",
-                "cn" to "CN",
-                "us" to "US",
-                "hk" to "HK",
-                "tw" to "TW",
-                "jp" to "JP",
-                "kr" to "KR",
+        // Source switcher (per-icon override)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "搜索源",
+                fontSize = 11.5.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
+            IconSearchSource.entries.forEach { src ->
+                FilterChipPill(
+                    label = src.shortLabel,
+                    selected = selectedSource == src,
+                    onClick = {
+                        if (selectedSource != src) {
+                            selectedSource = src
+                            val nextRegion = if (src == IconSearchSource.JIEJINGKU && selectedRegion !in setOf("auto", "cn", "us", "jp")) "auto" else selectedRegion
+                            if (searchKeyword.isNotBlank()) {
+                                onSearch(searchKeyword, nextRegion, src)
+                            }
+                        }
+                    },
+                    horizontalPadding = 10.dp,
+                )
+            }
+            if (selectedSource == IconSearchSource.JIEJINGKU) {
+                Spacer(Modifier.weight(1f))
+                FilterChipPill(
+                    label = if (applyGlossOnJiejingku) "高光: 开" else "高光: 关",
+                    selected = applyGlossOnJiejingku,
+                    onClick = { onToggleGlossOnJiejingku(!applyGlossOnJiejingku) },
+                    horizontalPadding = 9.dp,
+                )
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(regions) { (code, label) ->
                 FilterChipPill(
                     label = label,
@@ -314,7 +381,7 @@ private fun SearchTabContent(
                         color = AppPalette.Warning,
                         modifier = Modifier.clickable {
                             searchKeyword = term
-                            onSearch(term, selectedRegion)
+                            onSearch(term, selectedRegion, selectedSource)
                         },
                     )
                 }
@@ -329,21 +396,31 @@ private fun SearchTabContent(
             ) {
                 InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("正在检索 App Store...", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                Text(
+                    text = "正在检索 ${selectedSource.shortLabel} (iOS)...",
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
             }
         } else if (searchResults.isNotEmpty()) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column {
                     searchResults.take(10).forEachIndexed { idx, cand ->
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        CandidateRow(candidate = cand, onSelect = { onApplyCandidate(cand) })
+                        CandidateRow(
+                            candidate = cand,
+                            onSelect = { onApplyCandidate(cand, selectedSource, applyGlossOnJiejingku) },
+                        )
                     }
                 }
             }
         } else {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "输入应用名点击搜索，即可获取 1024px 官方圆角图标；若无合适结果，可切换到「本机裁切」调整原图标。",
+                    text = if (selectedSource == IconSearchSource.JIEJINGKU)
+                        "捷径库模式：仅取 iOS 图标，优先 CN 与 1024px 原图，自动裁切官方圆角并按需叠加高光。"
+                    else
+                        "HQ-ICON 模式：获取 1024px 官方圆角图标；若无合适结果，可切换源或使用「本机裁切」。",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(16.dp),
