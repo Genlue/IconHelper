@@ -27,14 +27,15 @@ import kotlin.math.sin
 object ImageProcessor {
     const val TARGET_SIZE = 1024
 
-    // Optional macOS27-style edge gloss parameters (OFF by default so original icons keep their natural look)
+    // Liquid-glass edge gloss parameters tuned for crisp visibility at launcher sizes (312px–1024px)
     private const val ICONFORGE_REF_SIZE = 256f
-    private const val MACOS27_RIM_WIDTH = 1.0f
-    private const val MACOS27_STRENGTH = 0.72f
-    private const val MACOS27_TOP_STRENGTH = 0.75f
-    private const val MACOS27_BOTTOM_STRENGTH = 0.50f
-    private const val MACOS27_TOP_DECAY = 25.0f
-    private const val MACOS27_BOTTOM_DECAY = 10.0f
+    private const val MACOS27_RIM_WIDTH = 2.6f
+    private const val MACOS27_STRENGTH = 0.94f
+    private const val MACOS27_TOP_STRENGTH = 0.86f
+    private const val MACOS27_BOTTOM_STRENGTH = 0.62f
+    private const val MACOS27_SIDE_FLOOR = 0.15f
+    private const val MACOS27_TOP_DECAY = 50.0f
+    private const val MACOS27_BOTTOM_DECAY = 30.0f
     private const val MACOS27_ANGLE_DEG = 0.0f
 
     private val srgbToLinearLut = FloatArray(256) { i ->
@@ -494,9 +495,10 @@ object ImageProcessor {
     }
 
     /**
-     * Optional subtle linear-space edge gloss from Genlue/IconForge.
+     * Liquid-glass linear-space edge gloss bevel.
+     * Shared by local crop, image import, and built-in source icons.
      */
-    private fun applyEdgeGlossInPlace(bitmap: Bitmap) {
+    internal fun applyEdgeGlossInPlace(bitmap: Bitmap) {
         val size = bitmap.width
         val total = size * size
         val pixels = IntArray(total)
@@ -508,7 +510,7 @@ object ImageProcessor {
 
         for (i in 0 until total) {
             val a = (pixels[i] ushr 24) and 0xFF
-            dist[i] = if (a < 220) 0f else inf
+            dist[i] = if (a < 195) 0f else inf
         }
 
         val borderD = 1.0f * scale
@@ -596,20 +598,21 @@ object ImageProcessor {
                 val i = row + x
                 val c = pixels[i]
                 val a = (c ushr 24) and 0xFF
-                // Smoothly fade edge gloss out on anti-aliased boundary pixels so dark icons
-                // never get a jagged chalky white halo around the squircle contour.
-                val edgeFade = ((a - 190f) / 65f).coerceIn(0f, 1f)
+                // Fade smoothly across anti-aliased boundary pixels to avoid chalky white halos
+                // while keeping opaque edge pixels crisp and luminous.
+                val edgeFade = ((a - 185f) / 70f).coerceIn(0f, 1f)
                 if (edgeFade <= 0f) continue
                 val px = (x + 0.5f) * invScale - centre
                 val s = px * ax + py * ay
                 val lit = MACOS27_TOP_STRENGTH * exp(-(reach - s).coerceAtLeast(0f) * invTop)
                 val shade = MACOS27_BOTTOM_STRENGTH * exp(-(reach + s).coerceAtLeast(0f) * invBottom)
-                val band = lit + shade
+                val band = lit + shade + MACOS27_SIDE_FLOOR
                 if (band <= 0f) continue
-                val dRef = dist[i] * invScale
+                // Start rim falloff at 0 on the outermost opaque edge (don't penalize by exp(-1))
+                val dRef = (dist[i] * invScale - 1.0f).coerceAtLeast(0f)
                 val rim = exp(-dRef * invRim)
                 if (rim < 1.0e-4f) continue
-                val t = (band * rim * MACOS27_STRENGTH * edgeFade * edgeFade).coerceIn(0f, 1f)
+                val t = (band * rim * MACOS27_STRENGTH * edgeFade).coerceIn(0f, 1f)
                 if (t <= 0f) continue
 
                 val dstR = srgbToLinearLut[(c ushr 16) and 0xFF]

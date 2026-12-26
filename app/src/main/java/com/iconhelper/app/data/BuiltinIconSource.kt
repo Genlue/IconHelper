@@ -248,16 +248,35 @@ object BuiltinIconSource {
         out
     }
 
-    suspend fun loadLightPngBytes(context: Context, entry: BuiltinIconEntry): ByteArray? =
-        loadBlobAsPng(context, entry.lightBlobId)
+    suspend fun loadLightPngBytes(
+        context: Context,
+        entry: BuiltinIconEntry,
+        applyEdgeGloss: Boolean = true,
+    ): ByteArray? = loadBlobAsPng(context, entry.lightBlobId, applyEdgeGloss)
 
-    private suspend fun loadBlobAsPng(context: Context, blobId: String): ByteArray? =
+    private suspend fun loadBlobAsPng(
+        context: Context,
+        blobId: String,
+        applyEdgeGloss: Boolean,
+    ): ByteArray? =
         withContext(Dispatchers.IO) {
             val raw = readBlobBytes(context, blobId) ?: return@withContext null
-            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@withContext null
+            val opts = BitmapFactory.Options().apply {
+                inMutable = applyEdgeGloss
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = BitmapFactory.decodeByteArray(raw, 0, raw.size, opts) ?: return@withContext null
+            var work = bmp
             try {
-                ImageProcessor.encodePng(bmp)
+                if (applyEdgeGloss) {
+                    if (!work.isMutable) {
+                        work = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                    }
+                    ImageProcessor.applyEdgeGlossInPlace(work)
+                }
+                ImageProcessor.encodePng(work)
             } finally {
+                if (work !== bmp) work.recycle()
                 bmp.recycle()
             }
         }

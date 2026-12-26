@@ -370,13 +370,22 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun applyBuiltinIcon(packageName: String, entry: BuiltinIconEntry, lockAfter: Boolean = false) {
+    fun applyBuiltinIcon(
+        packageName: String,
+        entry: BuiltinIconEntry,
+        lockAfter: Boolean = false,
+        applyGlossOverride: Boolean? = null,
+    ) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
+        val applyGloss = applyGlossOverride ?: _uiState.value.config.applyGlossOnBuiltin
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
             try {
-                val lightBytes = BuiltinIconSource.loadLightPngBytes(app, entry)
-                    ?: throw IllegalStateException("读取内置图标失败")
+                val lightBytes = BuiltinIconSource.loadLightPngBytes(
+                    context = app,
+                    entry = entry,
+                    applyEdgeGloss = applyGloss,
+                ) ?: throw IllegalStateException("读取内置图标失败")
                 val analysis = repo.saveBuiltinIcon(
                     packageName = packageName,
                     lightPngBytes = lightBytes,
@@ -405,7 +414,10 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已从内置源替换「${item.appName}」")
+                emitMessage(
+                    if (applyGloss) "已从内置源替换「${item.appName}」（已加高光）"
+                    else "已从内置源替换「${item.appName}」",
+                )
             } catch (e: Exception) {
                 emitMessage("内置源替换失败：${e.message ?: "未知错误"}")
             } finally {
@@ -426,6 +438,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val sens = _uiState.value.config.badgeSensitivity
+            val applyGloss = _uiState.value.config.applyGlossOnBuiltin
             val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
             val sem = Semaphore(workers)
             val pendingMutex = Mutex()
@@ -450,7 +463,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                             sem.withPermit {
                                 val exact = BuiltinIconSource.findExact(app, item.packageName, item.appName)
                                 if (exact != null) {
-                                    val light = BuiltinIconSource.loadLightPngBytes(app, exact)
+                                    val light = BuiltinIconSource.loadLightPngBytes(
+                                        context = app,
+                                        entry = exact,
+                                        applyEdgeGloss = applyGloss,
+                                    )
                                     if (light != null) {
                                         val analysis = repo.saveBuiltinIcon(item.packageName, light, sens)
                                         val now = System.currentTimeMillis()
@@ -1137,6 +1154,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val sens = _uiState.value.config.badgeSensitivity
+            val applyGloss = _uiState.value.config.applyGlossOnBuiltin
             val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
             val sem = Semaphore(workers)
             val pendingMutex = Mutex()

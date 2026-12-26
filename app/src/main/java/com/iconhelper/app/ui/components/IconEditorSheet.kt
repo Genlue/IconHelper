@@ -99,6 +99,8 @@ fun IconEditorSheet(
     searchResults: List<CandidateIcon>,
     builtinResults: List<BuiltinIconEntry>,
     builtinTotalCount: Int,
+    applyGlossOnBuiltin: Boolean,
+    onToggleGlossOnBuiltin: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onToggleLock: () -> Unit,
     onSetBadgeOverride: (BadgeOverride, String) -> Unit,
@@ -106,7 +108,7 @@ fun IconEditorSheet(
     onSearch: (keyword: String, region: String) -> Unit,
     onApplyCandidate: (CandidateIcon) -> Unit,
     onSearchBuiltin: (keyword: String) -> Unit,
-    onApplyBuiltin: (BuiltinIconEntry) -> Unit,
+    onApplyBuiltin: (BuiltinIconEntry, Boolean) -> Unit,
     onApplyLocalTransform: (LocalIconTransform) -> Unit,
     onLocalImageSelected: (Uri, LocalIconTransform) -> Unit,
     onRemoveIcon: () -> Unit,
@@ -219,6 +221,8 @@ fun IconEditorSheet(
                     searching = builtinSearching,
                     results = builtinResults,
                     totalCount = builtinTotalCount,
+                    applyGlossOnBuiltin = applyGlossOnBuiltin,
+                    onToggleGlossOnBuiltin = onToggleGlossOnBuiltin,
                     onSearch = onSearchBuiltin,
                     onApply = onApplyBuiltin,
                 )
@@ -630,8 +634,8 @@ private fun LocalCropTabContent(
             )
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             SwitchPreference(
-                title = "添加边缘微高光",
-                summary = "默认开启，为图标边缘添加柔和微高光",
+                title = "添加边缘高光",
+                summary = "默认开启，为图标边缘叠加液态玻璃高光",
                 checked = transform.applyEdgeGloss,
                 onCheckedChange = { transform = transform.copy(applyEdgeGloss = it) },
             )
@@ -827,8 +831,10 @@ private fun BuiltinSourceTabContent(
     searching: Boolean,
     results: List<BuiltinIconEntry>,
     totalCount: Int,
+    applyGlossOnBuiltin: Boolean,
+    onToggleGlossOnBuiltin: (Boolean) -> Unit,
     onSearch: (String) -> Unit,
-    onApply: (BuiltinIconEntry) -> Unit,
+    onApply: (BuiltinIconEntry, Boolean) -> Unit,
 ) {
     var keyword by remember(item.packageName) { mutableStateOf("") }
 
@@ -839,6 +845,15 @@ private fun BuiltinSourceTabContent(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            SwitchPreference(
+                title = "叠加边缘高光",
+                summary = "默认开启，取用内置源时自动添加高光（可取消）",
+                checked = applyGlossOnBuiltin,
+                onCheckedChange = onToggleGlossOnBuiltin,
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -885,7 +900,7 @@ private fun BuiltinSourceTabContent(
                 Column {
                     results.forEachIndexed { idx, entry ->
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
-                        BuiltinIconRow(entry = entry, onSelect = { onApply(entry) })
+                        BuiltinIconRow(entry = entry, onSelect = { onApply(entry, applyGlossOnBuiltin) })
                     }
                 }
             }

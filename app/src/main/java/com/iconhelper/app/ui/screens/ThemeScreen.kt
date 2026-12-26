@@ -218,6 +218,13 @@ fun ThemeScreen(
                     enabled = !state.batch.running,
                     onClick = onBatchFillBuiltin,
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = "内置源图标叠加高光",
+                    summary = "默认开启，取用或批量补齐内置源图标时自动添加边缘高光",
+                    checked = state.config.applyGlossOnBuiltin,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(applyGlossOnBuiltin = v) } },
+                )
             }
         }
 
