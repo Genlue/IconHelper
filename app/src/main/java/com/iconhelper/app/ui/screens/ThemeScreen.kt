@@ -9,9 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,14 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iconhelper.app.data.AppConfig
-import com.iconhelper.app.data.DynamicIconConfig
 import com.iconhelper.app.data.DynamicIconEngine
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
@@ -35,23 +34,16 @@ import com.iconhelper.app.data.ThemeModeOption
 import com.iconhelper.app.ui.MainUiState
 import com.iconhelper.app.ui.components.AppPalette
 import com.iconhelper.app.ui.components.FilterChipPill
-import com.iconhelper.app.ui.components.SettingsIconBadge
 import com.iconhelper.app.ui.components.StatusTag
-import com.iconhelper.app.ui.components.SymbolIcon
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.glass.GlassCard
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Download
-import top.yukonga.miuix.kmp.icon.symbol.Import
-import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Tags
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -60,8 +52,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun ThemeScreen(
     state: MainUiState,
-    backdrop: Backdrop,
     contentPadding: PaddingValues,
+    scrollBehavior: ScrollBehavior,
     onImportMtz: () -> Unit,
     onExportMtz: () -> Unit,
     onSaveMetadata: (ThemeMetadata) -> Unit,
@@ -80,75 +72,150 @@ fun ThemeScreen(
     val compactMargin = DpSize(14.dp, 11.dp)
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         contentPadding = PaddingValues(
-            start = 14.dp,
-            end = 14.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
+            start = 12.dp,
+            end = 12.dp,
+            top = contentPadding.calculateTopPadding() + 4.dp,
             bottom = contentPadding.calculateBottomPadding() + 18.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Active MTZ summary card
+        // Export / Import card
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "HyperOS 4 MTZ 主题包",
+                                text = "MTZ 主题包",
                                 fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
                             )
                             Text(
                                 text = if (state.config.lastMtzName.isNotBlank())
                                     "最近导入：${state.config.lastMtzName}"
                                 else
-                                    "uiVersion 120 · adapter 18.0 · 纯图标结构",
-                                fontSize = 11.sp,
+                                    "ZIP 2.0 兼容打包 · uiVersion ${meta.uiVersion} / ${meta.miuiAdapterVersion}",
+                                fontSize = 12.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        StatusTag("${state.withIconCount} PNG", AppPalette.AccentBlue)
+                        StatusTag("${state.withIconCount} 图标", MiuixTheme.colorScheme.primary)
                     }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = onImportMtz,
+                            enabled = !state.batch.running,
                             modifier = Modifier.weight(1f),
-                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            insideMargin = PaddingValues(vertical = 11.dp),
                         ) {
-                            SymbolIcon(MiuixIcons.Symbol.Import, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
                             Text("导入 MTZ", fontSize = 13.sp, maxLines = 1)
                         }
                         Button(
                             onClick = onExportMtz,
+                            enabled = !state.batch.running,
                             modifier = Modifier.weight(1f),
-                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                            insideMargin = PaddingValues(vertical = 11.dp),
                             colors = ButtonDefaults.buttonColorsPrimary(),
                         ) {
-                            SymbolIcon(MiuixIcons.Symbol.Download, null, modifier = Modifier.size(16.dp), tint = Color.White)
-                            Spacer(Modifier.width(6.dp))
-                            Text("导出 MTZ", fontSize = 13.sp, color = Color.White, maxLines = 1)
+                            Text(
+                                text = "导出 MTZ",
+                                fontSize = 13.sp,
+                                color = MiuixTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    // Export icon resolution selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "导出图标尺寸",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                312 to "312px (推荐)",
+                                512 to "512px",
+                                1024 to "1024px",
+                            ).forEach { (px, label) ->
+                                FilterChipPill(
+                                    label = label,
+                                    selected = state.config.exportIconSize == px,
+                                    onClick = { onUpdateConfig { it.copy(exportIconSize = px) } },
+                                )
+                            }
+                        }
+                    }
+
+                    // HyperOS / MIUI adapter version presets
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "系统兼容版本（description.xml）",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val presets = listOf(
+                                Triple(120, "18.0", "参考包 120/18.0"),
+                                Triple(17, "3.2", "HyperOS 3"),
+                                Triple(16, "4.0", "HyperOS 2"),
+                                Triple(15, "3.0", "HyperOS 1"),
+                            )
+                            items(presets) { (uiVer, adapterVer, label) ->
+                                val selected = meta.uiVersion == uiVer && meta.miuiAdapterVersion == adapterVer
+                                FilterChipPill(
+                                    label = label,
+                                    selected = selected,
+                                    onClick = {
+                                        onSaveMetadata(
+                                            meta.copy(
+                                                uiVersion = uiVer,
+                                                miuiAdapterVersion = adapterVer,
+                                            ),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Metadata editor
+        // Special icons entry
         item {
-            SmallTitle(text = "主题元数据（description.xml）")
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            SmallTitle(text = "系统特殊图标")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "日历 / 时钟 / 应用商店 / 设置",
+                    summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/4 项（含动态图标包）",
+                    onClick = onOpenDynamicStudio,
+                )
+            }
+        }
+
+        // Theme metadata editor
+        item {
+            SmallTitle(text = "主题信息")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("主题名称", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     TextField(
                         value = title,
@@ -170,7 +237,7 @@ fun ThemeScreen(
                                 insideMargin = compactMargin,
                             )
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(modifier = Modifier.weight(0.6f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("版本", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                             TextField(
                                 value = version,
@@ -198,7 +265,7 @@ fun ThemeScreen(
                         label = "主题说明",
                         useLabelAsPlaceholder = true,
                         singleLine = false,
-                        maxLines = 4,
+                        maxLines = 3,
                         insideMargin = compactMargin,
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -214,71 +281,58 @@ fun ThemeScreen(
                                     ),
                                 )
                             },
-                            insideMargin = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+                            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
                             colors = ButtonDefaults.buttonColorsPrimary(),
                         ) {
-                            Text("保存主题信息", fontSize = 12.sp, color = Color.White)
+                            Text("保存信息", fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary)
                         }
                     }
                 }
             }
         }
 
-        // Dynamic / Special System Icons Studio Entry
+        // Strategy & Performance
         item {
-            SmallTitle(text = "特殊系统图标适配")
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
-                    title = "日历 / 时钟 / 应用商店 / 设置",
-                    summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/4 项 · 含动态 fancy_icons 与参考主题预置",
-                    startAction = {
-                        SettingsIconBadge(MiuixIcons.Symbol.Tags, AppPalette.AccentViolet)
-                    },
-                    onClick = onOpenDynamicStudio,
+            SmallTitle(text = "识别与并行性能")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SliderPreference(
+                    title = "并行抓取线程数（${state.config.parallelWorkers}）",
+                    value = state.config.parallelWorkers.toFloat(),
+                    onValueChange = { v -> onUpdateConfig { it.copy(parallelWorkers = v.toInt().coerceIn(2, 10)) } },
+                    valueRange = 2f..10f,
                 )
-            }
-        }
-
-        // Preferences
-        item {
-            SmallTitle(text = "抓取与识别策略")
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
-                    title = "扫描后自动补齐明显匹配",
-                    summary = "高置信度 / 系统映射自动拉取 1024px 图标，不明显的自动归入争议",
-                    checked = state.config.autoMatchAfterScan,
-                    onCheckedChange = { v -> onUpdateConfig { it.copy(autoMatchAfterScan = v) } },
-                )
-                SwitchPreference(
-                    title = "优先搜索 CN 国区 App Store",
-                    summary = "国区无匹配或争议软件自动回退 US/HK/TW/JP",
+                    title = "优先搜索 CN 国区",
+                    summary = "无匹配时自动回退 US / HK / TW / JP",
                     checked = state.config.preferCnFirst,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(preferCnFirst = v) } },
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
-                    title = "扫描常见桌面系统应用",
-                    summary = "自动映射设置、相机、相册、日历、时钟等 Apple 图标",
+                    title = "包含系统桌面应用",
+                    summary = "自动识别设置、相机、相册、日历、时钟等",
                     checked = state.config.includeSystemApps,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(includeSystemApps = v) } },
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
-                    title = "本地图片自动应用 iOS 圆角",
-                    summary = "正方形图片自动按官方 squircle 裁切为 1024px PNG",
-                    checked = state.config.applySquircleOnLocalImport,
-                    onCheckedChange = { v -> onUpdateConfig { it.copy(applySquircleOnLocalImport = v) } },
+                    title = "扫描后自动开始匹配",
+                    summary = "默认关闭，建议在「应用」页手动点击并行补齐",
+                    checked = state.config.autoMatchAfterScan,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(autoMatchAfterScan = v) } },
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SliderPreference(
-                    title = "牛皮藓检测灵敏度（${state.config.badgeSensitivity}）",
+                    title = "角标检测灵敏度（${state.config.badgeSensitivity}）",
                     value = state.config.badgeSensitivity.toFloat(),
                     onValueChange = { v -> onUpdateConfig { it.copy(badgeSensitivity = v.toInt()) } },
                     valueRange = 20f..90f,
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "内置别名映射字典",
-                    summary = "共 ${SystemAppAliases.allBuiltInEntries().size} 条 HyperOS / 常用应用映射规则",
-                    startAction = {
-                        SettingsIconBadge(MiuixIcons.Symbol.Tags, AppPalette.AccentBlue)
-                    },
+                    summary = "共 ${SystemAppAliases.allBuiltInEntries().size} 条规则",
                     onClick = { showAliasSheet = true },
                 )
             }
@@ -286,50 +340,23 @@ fun ThemeScreen(
 
         // Appearance
         item {
-            SmallTitle(text = "界面外观（Miuix Glass）")
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChipPill(
-                            label = "跟随系统",
-                            selected = state.config.themeMode == ThemeModeOption.SYSTEM,
-                            onClick = { onSetThemeMode(ThemeModeOption.SYSTEM) },
-                        )
-                        FilterChipPill(
-                            label = "浅色",
-                            selected = state.config.themeMode == ThemeModeOption.LIGHT,
-                            onClick = { onSetThemeMode(ThemeModeOption.LIGHT) },
-                        )
-                        FilterChipPill(
-                            label = "深色",
-                            selected = state.config.themeMode == ThemeModeOption.DARK,
-                            onClick = { onSetThemeMode(ThemeModeOption.DARK) },
-                        )
-                        FilterChipPill(
-                            label = "Monet",
-                            selected = state.config.themeMode == ThemeModeOption.MONET_SYSTEM,
-                            onClick = { onSetThemeMode(ThemeModeOption.MONET_SYSTEM) },
-                        )
-                    }
-                }
-            }
-        }
-
-        // About
-        item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
+            SmallTitle(text = "外观")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
                     modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    SettingsIconBadge(MiuixIcons.Symbol.Info, AppPalette.AccentIndigo)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("IconHelper 1.1.0", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "Miuix Liquid Glass · HQ-ICON 圆角 · IconForge macOS27 高光 · HyperOS 4",
-                            fontSize = 11.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    val modes = listOf(
+                        ThemeModeOption.SYSTEM to "跟随系统",
+                        ThemeModeOption.LIGHT to "浅色",
+                        ThemeModeOption.DARK to "深色",
+                        ThemeModeOption.MONET_SYSTEM to "Monet",
+                    )
+                    items(modes) { (mode, label) ->
+                        FilterChipPill(
+                            label = label,
+                            selected = state.config.themeMode == mode,
+                            onClick = { onSetThemeMode(mode) },
                         )
                     }
                 }
@@ -337,31 +364,26 @@ fun ThemeScreen(
         }
     }
 
-    GlassBottomSheet(
+    OverlayBottomSheet(
         show = showAliasSheet,
-        backdrop = backdrop,
         title = "内置映射字典（${SystemAppAliases.allBuiltInEntries().size}）",
+        backgroundColor = MiuixTheme.colorScheme.surface,
         onDismissRequest = { showAliasSheet = false },
-    ) { sheetPadding ->
+    ) {
         val entries = remember { SystemAppAliases.allBuiltInEntries() }
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 460.dp),
-            contentPadding = PaddingValues(
-                start = 12.dp,
-                end = 12.dp,
-                top = sheetPadding.calculateTopPadding() + 4.dp,
-                bottom = sheetPadding.calculateBottomPadding() + 20.dp,
-            ),
+            contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             items(entries, key = { it.first }) { (pkg, rule) ->
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -378,11 +400,11 @@ fun ThemeScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            StatusTag(rule.preferredCountry.uppercase(), AppPalette.AccentBlue)
+                            StatusTag(rule.preferredCountry.uppercase(), MiuixTheme.colorScheme.primary)
                             if (rule.disputedHint != null) {
-                                StatusTag("争议", AppPalette.AccentAmber)
+                                StatusTag("争议", AppPalette.Warning)
                             }
                         }
                     }

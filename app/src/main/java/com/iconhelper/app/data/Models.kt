@@ -28,6 +28,25 @@ enum class ThemeModeOption {
 }
 
 @Serializable
+enum class LocalFillMode(val label: String) {
+    AUTO_COVER("智能铺满"),
+    ADAPTIVE_FULL("分层缩放"),
+    ORIGINAL_FIT("原图完整"),
+    SOLID_BG("纯色底"),
+}
+
+@Serializable
+data class LocalIconTransform(
+    val scale: Float = 1.0f,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val fillMode: LocalFillMode = LocalFillMode.AUTO_COVER,
+    val bgColorHex: String = "#FFFFFF",
+    val applySquircle: Boolean = true,
+    val applyEdgeGloss: Boolean = false,
+)
+
+@Serializable
 data class BadgeAnalysis(
     val score: Int = 0,
     val isSuspected: Boolean = false,
@@ -100,6 +119,7 @@ data class IconMetaRecord(
     val iconUpdatedAt: Long = 0L,
     val extraOnlyInMtz: Boolean = false,
     val packageAliases: List<String> = emptyList(),
+    val localTransform: LocalIconTransform = LocalIconTransform(),
 )
 
 @Serializable
@@ -107,8 +127,8 @@ data class ThemeMetadata(
     val title: String = "iOS 图标精选",
     val author: String = "IconHelper",
     val designer: String = "IconHelper",
-    val version: String = "1.0.0",
-    val description: String = "由 IconHelper 自动生成的 HyperOS 4 纯图标包（1024px 官方圆角 PNG）。",
+    val version: String = "1.0",
+    val description: String = "由 IconHelper 生成的 HyperOS 图标主题包。",
     val uiVersion: Int = 120,
     val miuiAdapterVersion: String = "18.0",
 )
@@ -139,7 +159,9 @@ data class AppConfig(
     val fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
     val includeSystemApps: Boolean = true,
     val applySquircleOnLocalImport: Boolean = true,
-    val autoMatchAfterScan: Boolean = true,
+    val autoMatchAfterScan: Boolean = false,
+    val parallelWorkers: Int = 6,
+    val exportIconSize: Int = 312,
     val badgeSensitivity: Int = 55,
     val lastMtzName: String = "",
     val lastMtzCount: Int = 0,
@@ -201,6 +223,7 @@ data class BatchProgress(
     val skippedLocked: Int = 0,
     val disputed: Int = 0,
     val failed: Int = 0,
+    val workers: Int = 1,
 ) {
     val fraction: Float
         get() = if (total > 0) (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f

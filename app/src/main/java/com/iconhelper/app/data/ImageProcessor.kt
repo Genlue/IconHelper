@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
@@ -20,6 +19,7 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
@@ -27,16 +27,15 @@ import kotlin.math.sin
 object ImageProcessor {
     const val TARGET_SIZE = 1024
 
-    // Exact default "macOS27 风格" gloss parameters from https://github.com/Genlue/IconForge
-    // (ui/src/defaults.rs -> fn macos27() & src-tauri/src/renderer/gloss.rs)
+    // Optional macOS27-style edge gloss parameters (OFF by default so original icons keep their natural look)
     private const val ICONFORGE_REF_SIZE = 256f
-    private const val MACOS27_RIM_WIDTH = 1.0f        // px on 256x256 ref (4px on 1024)
-    private const val MACOS27_STRENGTH = 1.0f
-    private const val MACOS27_TOP_STRENGTH = 0.8f
-    private const val MACOS27_BOTTOM_STRENGTH = 0.6f
-    private const val MACOS27_TOP_DECAY = 25.0f       // px on 256x256 ref
-    private const val MACOS27_BOTTOM_DECAY = 10.0f    // px on 256x256 ref
-    private const val MACOS27_ANGLE_DEG = 0.0f        // 0° = straight top light
+    private const val MACOS27_RIM_WIDTH = 1.0f
+    private const val MACOS27_STRENGTH = 0.72f
+    private const val MACOS27_TOP_STRENGTH = 0.75f
+    private const val MACOS27_BOTTOM_STRENGTH = 0.50f
+    private const val MACOS27_TOP_DECAY = 25.0f
+    private const val MACOS27_BOTTOM_DECAY = 10.0f
+    private const val MACOS27_ANGLE_DEG = 0.0f
 
     private val srgbToLinearLut = FloatArray(256) { i ->
         val c = i / 255f
@@ -69,8 +68,7 @@ object ImageProcessor {
 
     /**
      * Center-crops and scales any bitmap into a 1024x1024 ARGB_8888 bitmap,
-     * applying the exact HQ-ICON iOS official squircle mask and optionally
-     * the exact `macOS27 风格` linear-space edge gloss from Genlue/IconForge.
+     * applying the exact HQ-ICON iOS official squircle mask when needed.
      */
     fun normalizeTo1024(
         source: Bitmap,
@@ -91,36 +89,269 @@ object ImageProcessor {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val shouldMask = applySquircleMask && !(preserveExistingAlpha && hasTransparentCorners(source))
 
+        canvas.drawBitmap(source, srcRect, dstRect, paint)
         if (shouldMask) {
-            val maskPath = SquirclePath.createForSize(TARGET_SIZE.toFloat())
-            val maskBitmap = Bitmap.createBitmap(TARGET_SIZE, TARGET_SIZE, Bitmap.Config.ARGB_8888)
-            val maskCanvas = Canvas(maskBitmap)
-            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-            maskCanvas.drawPath(maskPath, maskPaint)
+            applySquircleMaskInPlace(canvas, TARGET_SIZE)
+        }
+        if (applyIosHighlight) {
+            applyEdgeGlossInPlace(output)
+        }
+        return output
+    }
 
-            canvas.drawBitmap(source, srcRect, dstRect, paint)
+    private fun applySquircleMaskInPlace(canvas: Canvas, size: Int) {
+        val maskPath = SquirclePath.createForSize(size.toFloat())
+        val maskBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val maskCanvas = Canvas(maskBitmap)
+        maskCanvas.drawPath(maskPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        val xferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        canvas.drawBitmap(maskBitmap, 0f, 0f, xferPaint)
+        maskBitmap.recycle()
+    }
 
-            val xferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    /**
+     * Source bundle for an installed Android app so both live interactive preview
+     * and 1024px export share the exact same clean rendering pipeline.
+     */
+    data class InstalledIconSource(
+        val isAdaptive: Boolean,
+        val fullBitmap: Bitmap,
+        val backgroundBitmap: Bitmap? = null,
+        val foregroundBitmap: Bitmap? = null,
+    ) {
+        fun recycle() {
+            if (!fullBitmap.isRecycled) fullBitmap.recycle()
+            backgroundBitmap?.takeIf { !it.isRecycled }?.recycle()
+            foregroundBitmap?.takeIf { !it.isRecycled }?.recycle()
+        }
+    }
+
+    fun extractInstalledIconSource(
+        context: Context,
+        packageName: String,
+        size: Int = 512,
+    ): InstalledIconSource? {
+        val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull() ?: return null
+        return if (drawable is AdaptiveIconDrawable) {
+            val bg = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val bgCanvas = Canvas(bg)
+            val bgOverscan = (size * 0.25f).toInt()
+            drawable.background?.let {
+                it.bounds = Rect(-bgOverscan, -bgOverscan, size + bgOverscan, size + bgOverscan)
+                it.draw(bgCanvas)
+            } ?: bgCanvas.drawColor(Color.WHITE)
+
+            val fg = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val fgCanvas = Canvas(fg)
+            val fgOverscan = (size * 0.25f).toInt()
+            drawable.foreground?.let {
+                it.bounds = Rect(-fgOverscan, -fgOverscan, size + fgOverscan, size + fgOverscan)
+                it.draw(fgCanvas)
             }
-            canvas.drawBitmap(maskBitmap, 0f, 0f, xferPaint)
-            maskBitmap.recycle()
+
+            val combined = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val cCanvas = Canvas(combined)
+            cCanvas.drawBitmap(bg, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            cCanvas.drawBitmap(fg, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+            InstalledIconSource(
+                isAdaptive = true,
+                fullBitmap = combined,
+                backgroundBitmap = bg,
+                foregroundBitmap = fg,
+            )
         } else {
-            canvas.drawBitmap(source, srcRect, dstRect, paint)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+            InstalledIconSource(
+                isAdaptive = false,
+                fullBitmap = bmp,
+            )
+        }
+    }
+
+    /**
+     * Clean, predictable local icon renderer — NO artificial filled backdrop, NO shrunk 72% box,
+     * NO fake drop shadow, and NO forced gloss!
+     * - [LocalFillMode.AUTO_COVER]: trims ONLY empty outer transparent margin, then scales to fill
+     *   the squircle cleanly (`cover`), preserving the original icon's full visual presence.
+     * - [LocalFillMode.ADAPTIVE_FULL]: keeps AdaptiveIconDrawable background filling edge-to-edge
+     *   while scaling/panning only the foreground layer!
+     * - [LocalFillMode.ORIGINAL_FIT]: preserves the full original aspect/bounds without cropping in.
+     * - [LocalFillMode.SOLID_BG]: places the icon on a clean solid color chosen by the user.
+     */
+    fun renderWithTransform(
+        source: InstalledIconSource,
+        transform: LocalIconTransform,
+        outSize: Int = TARGET_SIZE,
+    ): Bitmap {
+        val output = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        val userScale = transform.scale.coerceIn(0.55f, 2.4f)
+        val dx = transform.offsetX.coerceIn(-0.5f, 0.5f) * outSize
+        val dy = transform.offsetY.coerceIn(-0.5f, 0.5f) * outSize
+
+        when (transform.fillMode) {
+            LocalFillMode.ADAPTIVE_FULL if (source.isAdaptive && source.backgroundBitmap != null && source.foregroundBitmap != null) -> {
+                // Background always fills edge-to-edge cleanly
+                canvas.drawBitmap(source.backgroundBitmap, null, RectF(0f, 0f, outSize.toFloat(), outSize.toFloat()), paint)
+                // Foreground follows user zoom & pan
+                val fgSize = outSize * userScale
+                val left = (outSize - fgSize) / 2f + dx
+                val top = (outSize - fgSize) / 2f + dy
+                canvas.drawBitmap(source.foregroundBitmap, null, RectF(left, top, left + fgSize, top + fgSize), paint)
+            }
+
+            LocalFillMode.SOLID_BG -> {
+                val bgColor = parseHexSafe(transform.bgColorHex, Color.WHITE)
+                canvas.drawColor(bgColor)
+                val crop = findTrimmedContentBounds(source.fullBitmap)
+                drawBitmapScaledCentered(canvas, source.fullBitmap, crop, outSize, userScale * 0.88f, dx, dy, fitInside = true, paint = paint)
+            }
+
+            LocalFillMode.ORIGINAL_FIT -> {
+                val crop = Rect(0, 0, source.fullBitmap.width, source.fullBitmap.height)
+                drawBitmapScaledCentered(canvas, source.fullBitmap, crop, outSize, userScale, dx, dy, fitInside = true, paint = paint)
+            }
+
+            else -> {
+                // AUTO_COVER (default): trim transparent outer padding and scale to FILL cleanly —
+                // for rounded-square legacy icons, expand slightly so corners reach past the squircle clip!
+                val crop = findTrimmedContentBounds(source.fullBitmap)
+                val cornerBleedBoost = if (!source.isAdaptive && hasTransparentCorners(source.fullBitmap)) 1.07f else 1.0f
+                drawBitmapScaledCentered(
+                    canvas = canvas,
+                    src = source.fullBitmap,
+                    srcRect = crop,
+                    outSize = outSize,
+                    scale = userScale * cornerBleedBoost,
+                    dx = dx,
+                    dy = dy,
+                    fitInside = false,
+                    paint = paint,
+                )
+            }
         }
 
-        if (applyIosHighlight) {
-            applyIconForgeMacOs27GlossInPlace(output)
+        if (transform.applySquircle) {
+            applySquircleMaskInPlace(canvas, outSize)
+        }
+        if (transform.applyEdgeGloss) {
+            applyEdgeGlossInPlace(output)
         }
         return output
     }
 
     /**
-     * Exact port of `apply_edge_gloss` + `edge_glow_field` + `distance_inside`
-     * from https://github.com/Genlue/IconForge (`src-tauri/src/renderer/gloss.rs`)
-     * using the default `macOS27 风格` preset (`ui/src/defaults.rs`).
+     * Renders any standalone Bitmap (e.g. from local image picker) with the same crop/zoom/pan transform.
      */
-    private fun applyIconForgeMacOs27GlossInPlace(bitmap: Bitmap) {
+    fun renderBitmapWithTransform(
+        bitmap: Bitmap,
+        transform: LocalIconTransform,
+        outSize: Int = TARGET_SIZE,
+    ): Bitmap {
+        val wrapper = InstalledIconSource(isAdaptive = false, fullBitmap = bitmap)
+        return renderWithTransform(wrapper, transform, outSize)
+    }
+
+    private fun drawBitmapScaledCentered(
+        canvas: Canvas,
+        src: Bitmap,
+        srcRect: Rect,
+        outSize: Int,
+        scale: Float,
+        dx: Float,
+        dy: Float,
+        fitInside: Boolean,
+        paint: Paint,
+    ) {
+        val cw = srcRect.width().coerceAtLeast(1).toFloat()
+        val ch = srcRect.height().coerceAtLeast(1).toFloat()
+        val baseRatio = if (fitInside) {
+            min(outSize / cw, outSize / ch)
+        } else {
+            max(outSize / cw, outSize / ch)
+        }
+        val finalScale = baseRatio * scale
+        val dw = cw * finalScale
+        val dh = ch * finalScale
+        val left = (outSize - dw) / 2f + dx
+        val top = (outSize - dh) / 2f + dy
+        canvas.drawBitmap(src, srcRect, RectF(left, top, left + dw, top + dh), paint)
+    }
+
+    /**
+     * Finds the tight bounding box of non-transparent pixels (`alpha > 16`).
+     * Never shrinks an already full-bleed icon; only removes dead transparent padding.
+     */
+    private fun findTrimmedContentBounds(bmp: Bitmap): Rect {
+        val w = bmp.width
+        val h = bmp.height
+        val s = 96
+        val small = if (w == s && h == s) bmp else Bitmap.createScaledBitmap(bmp, s, s, true)
+        var minX = s
+        var minY = s
+        var maxX = -1
+        var maxY = -1
+        val pixels = IntArray(s * s)
+        small.getPixels(pixels, 0, s, 0, 0, s, s)
+        for (y in 0 until s) {
+            val row = y * s
+            for (x in 0 until s) {
+                if ((pixels[row + x] ushr 24) > 16) {
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (small !== bmp) small.recycle()
+        if (maxX <= minX || maxY <= minY) return Rect(0, 0, w, h)
+
+        val sx = w.toFloat() / s.toFloat()
+        val sy = h.toFloat() / s.toFloat()
+        return Rect(
+            (minX * sx).toInt().coerceIn(0, w - 1),
+            (minY * sy).toInt().coerceIn(0, h - 1),
+            ((maxX + 1) * sx).toInt().coerceIn(1, w),
+            ((maxY + 1) * sy).toInt().coerceIn(1, h),
+        )
+    }
+
+    /**
+     * Renders an installed Android app icon at 1024x1024 using the clean transform pipeline.
+     * Defaults to AUTO_COVER (no artificial background fill, no fake drop shadow, no forced gloss).
+     */
+    fun renderInstalledAppAsIosPng1024(
+        context: Context,
+        packageName: String,
+        transform: LocalIconTransform = LocalIconTransform(),
+    ): ByteArray? {
+        val source = extractInstalledIconSource(context, packageName, TARGET_SIZE) ?: return null
+        return try {
+            val rendered = renderWithTransform(source, transform, TARGET_SIZE)
+            try {
+                encodePng(rendered)
+            } finally {
+                rendered.recycle()
+            }
+        } finally {
+            source.recycle()
+        }
+    }
+
+    /**
+     * Optional subtle linear-space edge gloss from Genlue/IconForge.
+     */
+    private fun applyEdgeGlossInPlace(bitmap: Bitmap) {
         val size = bitmap.width
         val total = size * size
         val pixels = IntArray(total)
@@ -130,13 +361,11 @@ object ImageProcessor {
         val inf = 1.0e9f
         val dist = FloatArray(total)
 
-        // Initialize distance field from alpha mask (m < 0.5 -> 0.0, else INF)
         for (i in 0 until total) {
             val a = (pixels[i] ushr 24) and 0xFF
             dist[i] = if (a < 128) 0f else inf
         }
 
-        // Everything outside the canvas counts as uncovered (distance 1.0 on canvas border)
         val borderD = 1.0f * scale
         for (x in 0 until size) {
             if (dist[x] > 0f) dist[x] = borderD
@@ -150,7 +379,6 @@ object ImageProcessor {
             if (dist[ri] > 0f) dist[ri] = borderD
         }
 
-        // Two-pass Chamfer Euclidean distance transform matching IconForge's `distance_inside`
         val sqrt2 = 1.4142135f
         for (y in 0 until size) {
             val row = y * size
@@ -205,7 +433,6 @@ object ImageProcessor {
             }
         }
 
-        // Light axis projection & screen blend in linear RGB (1:1 with IconForge gloss.rs)
         val theta = Math.toRadians(MACOS27_ANGLE_DEG.toDouble())
         val ax = sin(theta).toFloat()
         val ay = -cos(theta).toFloat()
@@ -225,22 +452,18 @@ object ImageProcessor {
                 val c = pixels[i]
                 val a = (c ushr 24) and 0xFF
                 if (a < 128) continue
-
                 val px = (x + 0.5f) * invScale - centre
                 val s = px * ax + py * ay
                 val lit = MACOS27_TOP_STRENGTH * exp(-(reach - s).coerceAtLeast(0f) * invTop)
                 val shade = MACOS27_BOTTOM_STRENGTH * exp(-(reach + s).coerceAtLeast(0f) * invBottom)
                 val band = lit + shade
                 if (band <= 0f) continue
-
                 val dRef = dist[i] * invScale
                 val rim = exp(-dRef * invRim)
                 if (rim < 1.0e-4f) continue
-
                 val t = (band * rim * MACOS27_STRENGTH).coerceIn(0f, 1f)
                 if (t <= 0f) continue
 
-                // Linear-space screen blend with white (#FFFFFFFF)
                 val dstR = srgbToLinearLut[(c ushr 16) and 0xFF]
                 val dstG = srgbToLinearLut[(c ushr 8) and 0xFF]
                 val dstB = srgbToLinearLut[c and 0xFF]
@@ -250,248 +473,42 @@ object ImageProcessor {
                 pixels[i] = (a shl 24) or (outR shl 16) or (outG shl 8) or outB
             }
         }
-
         bitmap.setPixels(pixels, 0, size, 0, 0, size, size)
     }
 
     /**
-     * Renders an installed Android app icon at 1024x1024 with:
-     * - Full-bleed AdaptiveIconDrawable layers (no double-masking)
-     * - Edge-median flattening for legacy transparent icons (matching `make_icons_batch12.py`)
-     * - Exact `edge_glow` rim highlight from `图标处理/处理工具/darkify_v3.py`
-     * - Exact HQ-ICON iOS official squircle rounded-corner crop
+     * Resizes a PNG file cleanly for MTZ export (`312` matching reference, `512`, or `1024`).
+     * Skips decoding/re-encoding if the file is already at or below [targetSize] and is a PNG.
      */
-    fun renderInstalledAppAsIosPng1024(
-        context: Context,
-        packageName: String,
-    ): ByteArray? {
-        val pm = context.packageManager
-        val drawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull() ?: return null
-        val rawSquare = renderDrawableFullBleed(drawable, TARGET_SIZE)
+    fun resizePngForExport(file: File, targetSize: Int): ByteArray {
+        val raw = runCatching { file.readBytes() }.getOrNull() ?: return ByteArray(0)
+        if (raw.isEmpty()) return raw
+        return resizePngBytesForExport(raw, targetSize)
+    }
+
+    fun resizePngBytesForExport(raw: ByteArray, targetSize: Int): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        val isPng = raw.size >= 8 && raw[0] == 0x89.toByte() && raw[1] == 0x50.toByte() &&
+            raw[2] == 0x4E.toByte() && raw[3] == 0x47.toByte()
+        if (isPng && bounds.outWidth in 1..targetSize && bounds.outHeight in 1..targetSize) {
+            return raw
+        }
+        val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return raw
         return try {
-            val styled = normalizeTo1024(
-                source = rawSquare,
-                applySquircleMask = true,
-                preserveExistingAlpha = false,
-                applyIosHighlight = true,
-            )
+            val scaled = if (decoded.width != targetSize || decoded.height != targetSize) {
+                Bitmap.createScaledBitmap(decoded, targetSize, targetSize, true)
+            } else {
+                decoded
+            }
             try {
-                encodePng(styled)
+                encodePng(scaled)
             } finally {
-                styled.recycle()
+                if (scaled !== decoded) scaled.recycle()
             }
         } finally {
-            rawSquare.recycle()
+            decoded.recycle()
         }
-    }
-
-    private fun renderDrawableFullBleed(drawable: Drawable, size: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-
-        if (drawable is AdaptiveIconDrawable) {
-            val overscan = (size * 0.22f).toInt()
-            val layerBounds = Rect(-overscan, -overscan, size + overscan, size + overscan)
-            drawable.background?.let { bg ->
-                bg.bounds = layerBounds
-                bg.draw(canvas)
-            } ?: canvas.drawColor(Color.WHITE)
-
-            drawable.foreground?.let { fg ->
-                val fgOverscan = (size * 0.20f).toInt()
-                fg.bounds = Rect(-fgOverscan, -fgOverscan, size + fgOverscan, size + fgOverscan)
-                fg.draw(canvas)
-            }
-            return bmp
-        }
-
-        // Legacy / non-adaptive icon: render at native or target resolution to analyze real coverage & sharpness
-        val intrinsicMax = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight)
-        val isLowRes = intrinsicMax in 1..220
-        val tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val tmpCanvas = Canvas(tmp)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(tmpCanvas)
-
-        val stats = analyzeIconCoverage(tmp)
-        val needsBackdropCompose = stats.transparentCornerCount >= 2 ||
-            stats.transparentBorderRatio > 0.14f ||
-            stats.contentFillRatio < 0.80f ||
-            isLowRes
-
-        if (needsBackdropCompose) {
-            // Build a seamless, cohesive macOS27-style ambient backdrop (zero harsh seam!)
-            drawSeamlessBackdrop(canvas, tmp, size, stats)
-
-            // Crop tightly to actual visible content bbox so tiny/padded icons never float awkwardly
-            val contentRect = stats.contentBounds
-            val cw = contentRect.width().coerceAtLeast(1)
-            val ch = contentRect.height().coerceAtLeast(1)
-            val maxDim = maxOf(cw, ch)
-            val targetGlyphRatio = if (stats.looksCircularOrShaped || isLowRes) 0.72f else 0.82f
-            val scale = (size * targetGlyphRatio) / maxDim.toFloat()
-            val drawW = cw * scale
-            val drawH = ch * scale
-            val left = (size - drawW) / 2f
-            val top = (size - drawH) / 2f
-            val dst = RectF(left, top, left + drawW, top + drawH)
-
-            // Subtle soft elevation shadow beneath the centered glyph for cohesive depth
-            val alphaMask = runCatching {
-                val cropped = Bitmap.createBitmap(tmp, contentRect.left, contentRect.top, cw, ch)
-                cropped.extractAlpha().also { cropped.recycle() }
-            }.getOrNull()
-            if (alphaMask != null) {
-                val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    color = Color.argb(38, 12, 18, 32)
-                }
-                val shadowDst = RectF(dst.left, dst.top + size * 0.016f, dst.right, dst.bottom + size * 0.016f)
-                canvas.drawBitmap(alphaMask, null, shadowDst, shadowPaint)
-                alphaMask.recycle()
-            }
-
-            canvas.drawBitmap(tmp, contentRect, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        } else {
-            canvas.drawBitmap(tmp, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        }
-        tmp.recycle()
-        return bmp
-    }
-
-    private data class CoverageStats(
-        val transparentCornerCount: Int,
-        val transparentBorderRatio: Float,
-        val contentFillRatio: Float,
-        val contentBounds: Rect,
-        val looksCircularOrShaped: Boolean,
-        val meanLuma: Float,
-        val edgeMedianColor: Int,
-        val hasStrongEdgeColor: Boolean,
-    )
-
-    private fun analyzeIconCoverage(bmp: Bitmap): CoverageStats {
-        val s = 96
-        val small = Bitmap.createScaledBitmap(bmp, s, s, true)
-        var minX = s
-        var minY = s
-        var maxX = 0
-        var maxY = 0
-        var borderTotal = 0
-        var borderTrans = 0
-        var lumaSum = 0.0
-        var lumaCount = 0
-
-        val edgeRs = mutableListOf<Int>()
-        val edgeGs = mutableListOf<Int>()
-        val edgeBs = mutableListOf<Int>()
-
-        for (y in 0 until s) {
-            for (x in 0 until s) {
-                val c = small.getPixel(x, y)
-                val a = Color.alpha(c)
-                if (a > 24) {
-                    if (x < minX) minX = x
-                    if (y < minY) minY = y
-                    if (x > maxX) maxX = x
-                    if (y > maxY) maxY = y
-                    lumaSum += 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
-                    lumaCount++
-                }
-                val isBorder = x < 6 || x >= s - 6 || y < 6 || y >= s - 6
-                if (isBorder) {
-                    borderTotal++
-                    if (a < 210) borderTrans++
-                    else if (a > 235) {
-                        edgeRs += Color.red(c)
-                        edgeGs += Color.green(c)
-                        edgeBs += Color.blue(c)
-                    }
-                }
-            }
-        }
-
-        val corners = listOf(4 to 4, s - 5 to 4, 4 to s - 5, s - 5 to s - 5)
-        val transCorners = corners.count { (x, y) -> Color.alpha(small.getPixel(x, y)) < 200 }
-        small.recycle()
-
-        val scaleBack = bmp.width.toFloat() / s.toFloat()
-        val rect = if (maxX > minX && maxY > minY) {
-            Rect(
-                (minX * scaleBack).toInt().coerceIn(0, bmp.width - 1),
-                (minY * scaleBack).toInt().coerceIn(0, bmp.height - 1),
-                ((maxX + 1) * scaleBack).toInt().coerceIn(1, bmp.width),
-                ((maxY + 1) * scaleBack).toInt().coerceIn(1, bmp.height),
-            )
-        } else {
-            Rect(0, 0, bmp.width, bmp.height)
-        }
-
-        val fillRatio = maxOf(rect.width(), rect.height()).toFloat() / bmp.width.toFloat()
-        val transBorderRatio = if (borderTotal > 0) borderTrans.toFloat() / borderTotal else 0f
-        val meanLuma = if (lumaCount > 0) (lumaSum / lumaCount).toFloat() else 200f
-
-        val hasEdgeColor = edgeRs.size > 40
-        val medianColor = if (hasEdgeColor) {
-            edgeRs.sort(); edgeGs.sort(); edgeBs.sort()
-            val mid = edgeRs.size / 2
-            Color.rgb(edgeRs[mid], edgeGs[mid], edgeBs[mid])
-        } else {
-            Color.WHITE
-        }
-
-        return CoverageStats(
-            transparentCornerCount = transCorners,
-            transparentBorderRatio = transBorderRatio,
-            contentFillRatio = fillRatio,
-            contentBounds = rect,
-            looksCircularOrShaped = transCorners >= 3,
-            meanLuma = meanLuma,
-            edgeMedianColor = medianColor,
-            hasStrongEdgeColor = hasEdgeColor,
-        )
-    }
-
-    /**
-     * Generates a seamless full-bleed background behind low-res / circular / padded legacy icons:
-     * - If the icon has a solid opaque outer edge color -> extend with a very soft vertical tone shift
-     * - If the icon is a floating transparent logo or circle -> pick a harmonious light pearl or
-     *   dark slate gradient matching the icon's luminance so there is NEVER a harsh seam.
-     */
-    private fun drawSeamlessBackdrop(canvas: Canvas, src: Bitmap, size: Int, stats: CoverageStats) {
-        if (stats.hasStrongEdgeColor && stats.transparentBorderRatio < 0.45f) {
-            val base = stats.edgeMedianColor
-            val topCol = shiftColorBrightness(base, 1.04f)
-            val botCol = shiftColorBrightness(base, 0.94f)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = android.graphics.LinearGradient(
-                    0f, 0f, 0f, size.toFloat(),
-                    topCol, botCol,
-                    android.graphics.Shader.TileMode.CLAMP,
-                )
-            }
-            canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
-            return
-        }
-
-        // Floating/circular icon: clean studio white-pearl (or deep graphite if glyph is very bright)
-        val useDarkCard = stats.meanLuma > 222f
-        val topCol = if (useDarkCard) Color.rgb(44, 46, 54) else Color.rgb(252, 253, 255)
-        val botCol = if (useDarkCard) Color.rgb(24, 26, 32) else Color.rgb(235, 240, 248)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = android.graphics.LinearGradient(
-                0f, 0f, 0f, size.toFloat(),
-                topCol, botCol,
-                android.graphics.Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
-    }
-
-    private fun shiftColorBrightness(color: Int, factor: Float): Int {
-        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
-        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
-        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
-        return Color.rgb(r, g, b)
     }
 
     fun decodeBytesToPng1024(
@@ -529,35 +546,22 @@ object ImageProcessor {
     }
 
     /**
-     * Generates a clean preview collage JPEG for HyperOS Theme Manager (`preview/preview_icons_*.jpg`).
+     * Generates a clean neutral Miuix-style preview collage JPEG for HyperOS Theme Manager.
      */
     fun generatePreviewCollage(
         iconFiles: List<File>,
         width: Int = 1080,
-        height: Int = 1920,
+        height: Int = 2400,
         columns: Int = 4,
-        rows: Int = 6,
+        rows: Int = 7,
     ): ByteArray {
         val canvasBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(canvasBmp)
-        // Soft light HyperOS-inspired background gradient
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = android.graphics.LinearGradient(
-                0f, 0f, width.toFloat(), height.toFloat(),
-                intArrayOf(
-                    Color.rgb(236, 243, 255),
-                    Color.rgb(245, 246, 252),
-                    Color.rgb(232, 238, 255),
-                ),
-                null,
-                android.graphics.Shader.TileMode.CLAMP,
-            )
-        }
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
+        canvas.drawColor(Color.rgb(244, 245, 247))
 
         val padX = width * 0.08f
-        val padTop = height * 0.14f
-        val padBottom = height * 0.10f
+        val padTop = height * 0.10f
+        val padBottom = height * 0.08f
         val gridW = width - padX * 2
         val gridH = height - padTop - padBottom
         val cellW = gridW / columns
@@ -592,4 +596,7 @@ object ImageProcessor {
         canvasBmp.recycle()
         return out.toByteArray()
     }
+
+    private fun parseHexSafe(hex: String, fallback: Int): Int =
+        runCatching { Color.parseColor(hex.trim()) }.getOrDefault(fallback)
 }

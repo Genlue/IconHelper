@@ -11,8 +11,8 @@ import java.io.File
 
 /**
  * Local persistent store for the icon workspace:
- * - `files/icon_workspace/<packageName>.png`: active 1024px official rounded PNGs
- * - `files/workspace_store.json`: config, lock flags ("不动"), manual badge overrides, custom aliases, theme metadata
+ * - `files/icon_workspace/<packageName>.png`: active 1024px master PNGs
+ * - `files/workspace_store.json`: config, lock flags, manual badge overrides, custom aliases, transforms, metadata
  */
 class IconRepository(private val context: Context) {
 
@@ -21,7 +21,7 @@ class IconRepository(private val context: Context) {
     private val mutex = Mutex()
 
     private val json = Json {
-        prettyPrint = true
+        prettyPrint = false
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
@@ -56,15 +56,36 @@ class IconRepository(private val context: Context) {
                 }
                 val updated = transform(current)
                 cache = updated
-                val tmp = File(context.filesDir, "workspace_store.json.tmp")
-                tmp.writeText(json.encodeToString(WorkspaceStore.serializer(), updated), Charsets.UTF_8)
-                if (!tmp.renameTo(storeFile)) {
-                    storeFile.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
-                    tmp.delete()
-                }
+                persistLocked(updated)
                 updated
             }
         }
+
+    /** Applies a batch of record mutations with only ONE disk serialization write. */
+    suspend fun batchUpdateRecords(updates: Map<String, (IconMetaRecord?) -> IconMetaRecord>): WorkspaceStore =
+        withContext(Dispatchers.IO) {
+            if (updates.isEmpty()) return@withContext loadStore()
+            mutex.withLock {
+                val current = cache ?: WorkspaceStore()
+                val newMap = current.records.toMutableMap()
+                for ((pkg, fn) in updates) {
+                    newMap[pkg] = fn(newMap[pkg])
+                }
+                val updated = current.copy(records = newMap)
+                cache = updated
+                persistLocked(updated)
+                updated
+            }
+        }
+
+    private fun persistLocked(store: WorkspaceStore) {
+        val tmp = File(context.filesDir, "workspace_store.json.tmp")
+        tmp.writeText(json.encodeToString(WorkspaceStore.serializer(), store), Charsets.UTF_8)
+        if (!tmp.renameTo(storeFile)) {
+            storeFile.writeText(tmp.readText(Charsets.UTF_8), Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
 
     fun iconFileFor(packageName: String): File = File(workspaceDir, "$packageName.png")
 
@@ -86,24 +107,32 @@ class IconRepository(private val context: Context) {
     suspend fun saveLocalImageUri(
         packageName: String,
         uri: Uri,
-        applySquircleMask: Boolean,
+        transform: LocalIconTransform,
         sensitivity: Int,
     ): BadgeAnalysis = withContext(Dispatchers.IO) {
         val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException("无法读取所选图片")
-        val png = ImageProcessor.decodeBytesToPng1024(
-            bytes = raw,
-            applySquircleMaskIfOpaque = applySquircleMask,
-            applyIosHighlight = false,
-        ) ?: throw IllegalStateException("无法解码图片，请选择 PNG/JPG/WebP 格式")
+        val decoded = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            ?: throw IllegalStateException("无法解码图片，请选择 PNG/JPG/WebP 格式")
+        val rendered = try {
+            ImageProcessor.renderBitmapWithTransform(decoded, transform, ImageProcessor.TARGET_SIZE)
+        } finally {
+            decoded.recycle()
+        }
+        val png = try {
+            ImageProcessor.encodePng(rendered)
+        } finally {
+            rendered.recycle()
+        }
         saveIconBytesAndAnalyze(packageName, png, sensitivity)
     }
 
     suspend fun generateStyledFromInstalledApp(
         packageName: String,
+        transform: LocalIconTransform,
         sensitivity: Int,
     ): BadgeAnalysis = withContext(Dispatchers.IO) {
-        val png = ImageProcessor.renderInstalledAppAsIosPng1024(context, packageName)
+        val png = ImageProcessor.renderInstalledAppAsIosPng1024(context, packageName, transform)
             ?: throw IllegalStateException("无法提取本机应用图标")
         saveIconBytesAndAnalyze(packageName, png, sensitivity)
     }

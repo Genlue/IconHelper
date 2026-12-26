@@ -20,6 +20,7 @@ import com.iconhelper.app.data.IconSource
 import com.iconhelper.app.data.InstalledAppInfo
 import com.iconhelper.app.data.InstalledAppsScanner
 import com.iconhelper.app.data.ItunesIconClient
+import com.iconhelper.app.data.LocalIconTransform
 import com.iconhelper.app.data.MtzManager
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
@@ -28,6 +29,9 @@ import com.iconhelper.app.data.WorkspaceStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -36,18 +40,19 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
-enum class LibraryFilter(val label: String) {
+enum class AppFilter(val label: String) {
     ALL("全部"),
-    HAS_ICON("有图标"),
-    MISSING("缺图标"),
-    BADGE("牛皮藓"),
-    DISPUTED("争议"),
+    PENDING("待处理"),
+    DONE("已完成"),
+    BADGE("角标"),
     LOCKED("已锁定"),
-    SYSTEM("系统"),
-    USER("第三方"),
-    MTZ_ONLY("仅MTZ"),
 }
 
 data class MainUiState(
@@ -56,10 +61,10 @@ data class MainUiState(
     val config: AppConfig = AppConfig(),
     val items: List<AppIconItem> = emptyList(),
     val batch: BatchProgress = BatchProgress(),
-    val libraryQuery: String = "",
-    val libraryFilter: LibraryFilter = LibraryFilter.ALL,
-    val sortByName: Boolean = true,
+    val searchQuery: String = "",
+    val appFilter: AppFilter = AppFilter.ALL,
     val editorPackage: String? = null,
+    val editorInitialTab: Int = 0,
     val editorSearching: Boolean = false,
     val editorSearchResults: List<CandidateIcon> = emptyList(),
     val editorBusy: Boolean = false,
@@ -67,6 +72,7 @@ data class MainUiState(
     val totalCount: Int get() = items.size
     val withIconCount: Int get() = items.count { it.hasIcon }
     val missingCount: Int get() = items.count { !it.hasIcon }
+    val pendingCount: Int get() = items.count { !it.hasIcon || it.meta.isDisputed }
     val lockedCount: Int get() = items.count { it.meta.locked }
     val badgeCount: Int get() = items.count { it.hasBadge }
     val disputedCount: Int get() = items.count { it.meta.isDisputed }
@@ -138,6 +144,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             compareByDescending<AppIconItem> { it.meta.locked }
                 .thenByDescending { it.hasBadge }
                 .thenByDescending { it.meta.isDisputed }
+                .thenBy { it.hasIcon }
                 .thenBy { it.isSystemApp }
                 .thenBy { it.appName.lowercase() },
         )
@@ -173,7 +180,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                             packageName = info.packageName,
                             appName = info.label,
                             source = if (isDyn) IconSource.DYNAMIC else IconSource.NONE,
-                            matchedTrackName = if (isDyn && dynKind != null) "${dynKind.displayName}（HyperOS 4）" else "",
+                            matchedTrackName = if (isDyn && dynKind != null) "${dynKind.displayName}（动态）" else "",
                             isDisputed = if (isDyn) false else rule?.disputedHint != null,
                             disputeReason = if (isDyn) "" else rule?.disputedHint.orEmpty(),
                         )
@@ -184,19 +191,36 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                 }
+                // Keep unlocked enabled special system icons' status labels aligned with what MTZ exports
+                DynamicIconKind.entries.forEach { kind ->
+                    val enabled = DynamicIconEngine.isKindEnabled(kind, st.config.dynamicConfig)
+                    if (!enabled) return@forEach
+                    val pkgs = (listOf(kind.primaryPackage) + kind.aliasPackages).filter { newRecords.containsKey(it) }
+                    pkgs.forEach { pkg ->
+                        val prev = newRecords[pkg] ?: return@forEach
+                        if (!prev.locked && (prev.source == IconSource.NONE || prev.source == IconSource.ITUNES)) {
+                            newRecords[pkg] = prev.copy(
+                                source = IconSource.DYNAMIC,
+                                matchedTrackName = if (kind.isDynamic) "${kind.displayName}（动态）" else "${kind.displayName}（预置）",
+                                matchedCountry = if (kind.isDynamic) "DYN" else "REF",
+                                isDisputed = false,
+                                disputeReason = "",
+                            )
+                        }
+                    }
+                }
                 st.copy(
                     config = st.config.copy(lastScanAt = System.currentTimeMillis()),
                     records = newRecords,
                 )
             }
-            // Automatically materialize crisp preview PNGs for enabled dynamic icons (Calendar / Clock)
             syncDynamicPreviewsInternal(updated.config.dynamicConfig, forceRewrite = false)
             refreshFromStore(updated)
             _uiState.update { it.copy(scanning = false) }
             if (!silent) {
                 emitMessage("已识别 ${scanned.size} 个桌面可见应用")
             }
-            // Automatically fetch obvious matches (skip locked, dynamic & already-classified disputed apps)
+            // Only auto-fetch if user explicitly enabled it in Theme settings (default OFF)
             if (updated.config.autoMatchAfterScan && !_uiState.value.batch.running) {
                 val hasUnmatched = _uiState.value.items.any {
                     it.isInstalled &&
@@ -212,23 +236,20 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun updateLibraryQuery(query: String) {
-        _uiState.update { it.copy(libraryQuery = query) }
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
     }
 
-    fun updateLibraryFilter(filter: LibraryFilter) {
-        _uiState.update { it.copy(libraryFilter = filter) }
+    fun updateAppFilter(filter: AppFilter) {
+        _uiState.update { it.copy(appFilter = filter) }
     }
 
-    fun toggleSortMode() {
-        _uiState.update { it.copy(sortByName = !it.sortByName) }
-    }
-
-    fun openEditor(packageName: String) {
+    fun openEditor(packageName: String, initialTab: Int = 0) {
         val item = _uiState.value.items.find { it.packageName == packageName }
         _uiState.update {
             it.copy(
                 editorPackage = packageName,
+                editorInitialTab = initialTab,
                 editorSearchResults = item?.meta?.suggestions.orEmpty(),
                 editorSearching = false,
             )
@@ -239,6 +260,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update {
             it.copy(
                 editorPackage = null,
+                editorInitialTab = 0,
                 editorSearchResults = emptyList(),
                 editorSearching = false,
                 editorBusy = false,
@@ -282,7 +304,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                         if (enabled && !prev.locked) {
                             map[pkg] = prev.copy(
                                 source = IconSource.DYNAMIC,
-                                matchedTrackName = if (!kind.isDynamic) "${kind.displayName}（参考主题预置）" else "${kind.displayName}（参考主题动态包）",
+                                matchedTrackName = if (!kind.isDynamic) "${kind.displayName}（预置）" else "${kind.displayName}（动态）",
                                 matchedCountry = if (!kind.isDynamic) "REF" else "DYN",
                                 isDisputed = false,
                                 disputeReason = "",
@@ -297,7 +319,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             }
             syncDynamicPreviewsInternal(cfg, forceRewrite = true)
             refreshFromStore(updated)
-            emitMessage("动态图标配置已保存并更新预览")
+            emitMessage("特殊系统图标已更新")
         }
     }
 
@@ -324,7 +346,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 st.copy(records = st.records + (packageName to prev.copy(locked = nextLocked)))
             }
             refreshFromStore(updated)
-            emitMessage(if (nextLocked) "已锁定「${item.appName}」，更新时将保留不动" else "已解除「${item.appName}」锁定")
+            emitMessage(if (nextLocked) "已锁定「${item.appName}」" else "已解除「${item.appName}」锁定")
         }
     }
 
@@ -344,8 +366,8 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             }
             refreshFromStore(updated)
             val msg = when (override) {
-                BadgeOverride.MANUAL_AD_BADGE -> "已手动标注「${item.appName}」为牛皮藓"
-                BadgeOverride.MANUAL_CLEAN -> "已手动标记「${item.appName}」为干净图标"
+                BadgeOverride.MANUAL_AD_BADGE -> "已标注「${item.appName}」为角标异常"
+                BadgeOverride.MANUAL_CLEAN -> "已标记「${item.appName}」为干净"
                 BadgeOverride.AUTO -> "已恢复「${item.appName}」自动检测"
             }
             emitMessage(msg)
@@ -372,7 +394,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             refreshFromStore(updated)
-            emitMessage("已保存「${item.appName}」别名配置")
+            emitMessage("已保存别名配置")
         }
     }
 
@@ -407,7 +429,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             }
             _uiState.update { it.copy(editorSearching = false, editorSearchResults = results) }
             if (results.isEmpty()) {
-                emitMessage("未找到 iOS 图标候选，可尝试其他关键词或使用本机图标生成")
+                emitMessage("未找到匹配图标，可尝试其他关键词或使用本机裁切")
             }
         }
     }
@@ -441,7 +463,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已应用「${candidate.trackName}」(${candidate.country} · 1024px PNG)")
+                emitMessage("已应用「${candidate.trackName}」(${candidate.country})")
             } catch (e: Exception) {
                 emitMessage("替换失败：${e.message ?: "未知错误"}")
             } finally {
@@ -450,7 +472,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun replaceWithLocalImage(packageName: String, uri: Uri, applySquircle: Boolean) {
+    fun replaceWithLocalImage(packageName: String, uri: Uri, transform: LocalIconTransform) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
@@ -458,7 +480,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 val analysis = repo.saveLocalImageUri(
                     packageName = packageName,
                     uri = uri,
-                    applySquircleMask = applySquircle,
+                    transform = transform,
                     sensitivity = _uiState.value.config.badgeSensitivity,
                 )
                 val updated = repo.updateStore { st ->
@@ -475,15 +497,16 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 isDisputed = false,
                                 disputeReason = "",
                                 badgeAnalysis = analysis,
+                                localTransform = transform,
                                 iconUpdatedAt = System.currentTimeMillis(),
                             )
                             ),
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已使用本地图片替换「${item.appName}」并自动锁定")
+                emitMessage("已应用本地图片并锁定")
             } catch (e: Exception) {
-                emitMessage("本地图片处理失败：${e.message ?: "未知错误"}")
+                emitMessage("处理失败：${e.message ?: "未知错误"}")
             } finally {
                 _uiState.update { it.copy(editorBusy = false) }
             }
@@ -491,20 +514,26 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Converts the installed Android app's own launcher icon into a 1024px iOS-styled PNG
-     * (matching specular highlight + official squircle rounded-corner crop).
+     * Generates a clean iOS-cropped PNG from the installed app's launcher icon using the user's
+     * scale / offset / fillMode / squircle / optional gloss settings.
      */
-    fun generateFromInstalledAppIcon(packageName: String, lockAfter: Boolean = false) {
+    fun generateFromInstalledAppIcon(
+        packageName: String,
+        transform: LocalIconTransform? = null,
+        lockAfter: Boolean = false,
+    ) {
         val item = _uiState.value.items.find { it.packageName == packageName } ?: return
         if (!item.isInstalled) {
             emitMessage("该包名未在本机安装，无法提取原图标")
             return
         }
+        val effectiveTransform = transform ?: item.meta.localTransform
         viewModelScope.launch {
             _uiState.update { it.copy(editorBusy = true) }
             try {
                 val analysis = repo.generateStyledFromInstalledApp(
                     packageName = packageName,
+                    transform = effectiveTransform,
                     sensitivity = _uiState.value.config.badgeSensitivity,
                 )
                 val updated = repo.updateStore { st ->
@@ -514,22 +543,23 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                             packageName to prev.copy(
                                 source = IconSource.APP_STYLED,
                                 locked = if (lockAfter) true else prev.locked,
-                                matchedTrackName = "本机图标优化（高光+圆角）",
+                                matchedTrackName = "本机裁切（${effectiveTransform.fillMode.label}）",
                                 matchedArtist = item.appName,
                                 matchedCountry = "RAW",
                                 matchScore = 100,
                                 isDisputed = false,
                                 disputeReason = "",
                                 badgeAnalysis = analysis,
+                                localTransform = effectiveTransform,
                                 iconUpdatedAt = System.currentTimeMillis(),
                             )
                             ),
                     )
                 }
                 refreshFromStore(updated)
-                emitMessage("已将「${item.appName}」本机图标处理为 iOS 高光圆角 1024px PNG")
+                emitMessage("已保存「${item.appName}」本机裁切图标")
             } catch (e: Exception) {
-                emitMessage("处理本机图标失败：${e.message ?: "未知错误"}")
+                emitMessage("处理失败：${e.message ?: "未知错误"}")
             } finally {
                 _uiState.update { it.copy(editorBusy = false) }
             }
@@ -558,7 +588,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             }
             refreshFromStore(updated)
             closeEditor()
-            emitMessage("已从工作区/MTZ 中移除该图标")
+            emitMessage("已移除该图标")
         }
     }
 
@@ -582,10 +612,13 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
             refreshFromStore(updated)
-            emitMessage("已添加自定义包名：$pkg")
+            emitMessage("已添加：$pkg")
         }
     }
 
+    /**
+     * Multi-threaded parallel App Store icon fetching using [Semaphore] + batched store writes.
+     */
     fun startBatchFetch(onlyMissing: Boolean, skipAlreadyDisputed: Boolean = false) {
         if (_uiState.value.batch.running) {
             emitMessage("已有任务正在运行")
@@ -603,123 +636,141 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val cfg = _uiState.value.config
-            var succeeded = 0
-            var skippedLocked = 0
-            var disputed = 0
-            var failed = 0
+            val workers = cfg.parallelWorkers.coerceIn(2, 10)
+            val sem = Semaphore(workers)
+            val pendingMutex = Mutex()
+            val pendingUpdates = linkedMapOf<String, (IconMetaRecord?) -> IconMetaRecord>()
+
+            val doneCount = AtomicInteger(0)
+            val succeeded = AtomicInteger(0)
+            val skippedLocked = AtomicInteger(0)
+            val disputed = AtomicInteger(0)
+            val failed = AtomicInteger(0)
 
             _uiState.update {
                 it.copy(
                     batch = BatchProgress(
                         running = true,
-                        taskLabel = if (onlyMissing) "补齐缺失图标（跳过锁定）" else "更新全部图标（跳过锁定）",
+                        taskLabel = if (onlyMissing) "并行补齐缺失图标" else "并行更新全部图标",
                         current = 0,
                         total = targets.size,
+                        workers = workers,
                     ),
                 )
             }
 
+            suspend fun flushPending(force: Boolean = false) {
+                val batch: Map<String, (IconMetaRecord?) -> IconMetaRecord> = pendingMutex.withLock {
+                    if (!force && pendingUpdates.size < 10) return@withLock emptyMap()
+                    val copy = LinkedHashMap(pendingUpdates)
+                    pendingUpdates.clear()
+                    copy
+                }
+                if (batch.isNotEmpty()) {
+                    val updated = repo.batchUpdateRecords(batch)
+                    refreshFromStore(updated)
+                }
+            }
+
             try {
-                targets.forEachIndexed { idx, item ->
-                    _uiState.update {
-                        it.copy(
-                            batch = it.batch.copy(
-                                current = idx,
-                                currentAppName = item.appName,
-                                succeeded = succeeded,
-                                skippedLocked = skippedLocked,
-                                disputed = disputed,
-                                failed = failed,
-                            ),
-                        )
-                    }
-
-                    if (item.meta.locked || DynamicIconEngine.isDynamicEnabled(item.packageName, cfg.dynamicConfig)) {
-                        skippedLocked++
-                        return@forEachIndexed
-                    }
-
-                    val res = runCatching {
-                        itunes.searchForApp(
-                            appName = item.appName,
-                            packageName = item.packageName,
-                            customAlias = item.meta.customAlias,
-                            preferCnFirst = cfg.preferCnFirst,
-                            fallbackRegions = cfg.fallbackRegions,
-                            context = app,
-                        )
-                    }.getOrNull()
-
-                    if (res == null) {
-                        failed++
-                        return@forEachIndexed
-                    }
-
-                    val top = res.best
-                    if (res.isDisputed || top == null) {
-                        disputed++
-                        // Download best suggestion ONLY if none exists and confidence isn't terrible
-                        val updated = repo.updateStore { st ->
-                            val prev = st.records[item.packageName] ?: item.meta
-                            st.copy(
-                                records = st.records + (
-                                    item.packageName to prev.copy(
-                                        isDisputed = true,
-                                        disputeReason = res.disputeReason,
-                                        suggestions = res.candidates,
-                                    )
-                                    ),
-                            )
-                        }
-                        if (idx % 4 == 0) refreshFromStore(updated)
-                    } else {
-                        val png = itunes.downloadOfficialRoundedPng1024(top)
-                        if (png != null) {
-                            val analysis = repo.saveIconBytesAndAnalyze(
-                                packageName = item.packageName,
-                                pngBytes = png,
-                                sensitivity = cfg.badgeSensitivity,
-                            )
-                            val updated = repo.updateStore { st ->
-                                val prev = st.records[item.packageName] ?: item.meta
-                                st.copy(
-                                    records = st.records + (
-                                        item.packageName to prev.copy(
-                                            source = IconSource.ITUNES,
-                                            matchedTrackId = top.trackId,
-                                            matchedTrackName = top.trackName,
-                                            matchedArtist = top.artistName,
-                                            matchedCountry = top.country,
-                                            matchScore = top.matchScore,
-                                            isDisputed = false,
-                                            disputeReason = "",
-                                            suggestions = res.candidates,
-                                            badgeAnalysis = analysis,
-                                            iconUpdatedAt = System.currentTimeMillis(),
+                coroutineScope {
+                    targets.map { item ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit {
+                                if (item.meta.locked || DynamicIconEngine.isDynamicEnabled(item.packageName, cfg.dynamicConfig)) {
+                                    skippedLocked.incrementAndGet()
+                                } else {
+                                    val res = runCatching {
+                                        itunes.searchForApp(
+                                            appName = item.appName,
+                                            packageName = item.packageName,
+                                            customAlias = item.meta.customAlias,
+                                            preferCnFirst = cfg.preferCnFirst,
+                                            fallbackRegions = cfg.fallbackRegions,
+                                            context = app,
                                         )
+                                    }.getOrNull()
+
+                                    if (res == null) {
+                                        failed.incrementAndGet()
+                                    } else {
+                                        val top = res.best
+                                        if (res.isDisputed || top == null) {
+                                            disputed.incrementAndGet()
+                                            pendingMutex.withLock {
+                                                pendingUpdates[item.packageName] = { prev ->
+                                                    (prev ?: item.meta).copy(
+                                                        isDisputed = true,
+                                                        disputeReason = res.disputeReason,
+                                                        suggestions = res.candidates,
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            val png = itunes.downloadOfficialRoundedPng1024(top)
+                                            if (png != null) {
+                                                val analysis = repo.saveIconBytesAndAnalyze(
+                                                    packageName = item.packageName,
+                                                    pngBytes = png,
+                                                    sensitivity = cfg.badgeSensitivity,
+                                                )
+                                                val now = System.currentTimeMillis()
+                                                pendingMutex.withLock {
+                                                    pendingUpdates[item.packageName] = { prev ->
+                                                        (prev ?: item.meta).copy(
+                                                            source = IconSource.ITUNES,
+                                                            matchedTrackId = top.trackId,
+                                                            matchedTrackName = top.trackName,
+                                                            matchedArtist = top.artistName,
+                                                            matchedCountry = top.country,
+                                                            matchScore = top.matchScore,
+                                                            isDisputed = false,
+                                                            disputeReason = "",
+                                                            suggestions = res.candidates,
+                                                            badgeAnalysis = analysis,
+                                                            iconUpdatedAt = now,
+                                                        )
+                                                    }
+                                                }
+                                                succeeded.incrementAndGet()
+                                            } else {
+                                                failed.incrementAndGet()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val done = doneCount.incrementAndGet()
+                                _uiState.update {
+                                    it.copy(
+                                        batch = it.batch.copy(
+                                            current = done,
+                                            currentAppName = item.appName,
+                                            succeeded = succeeded.get(),
+                                            skippedLocked = skippedLocked.get(),
+                                            disputed = disputed.get(),
+                                            failed = failed.get(),
                                         ),
-                                )
+                                    )
+                                }
+                                flushPending(force = false)
                             }
-                            succeeded++
-                            if (idx % 3 == 0) refreshFromStore(updated)
-                        } else {
-                            failed++
                         }
-                    }
+                    }.awaitAll()
                 }
             } catch (_: CancellationException) {
-                emitMessage("批量任务已取消")
+                emitMessage("并行任务已取消")
             } finally {
+                flushPending(force = true)
                 refreshFromStore()
                 _uiState.update { it.copy(batch = BatchProgress(running = false)) }
-                emitMessage("完成：成功 $succeeded · 锁定跳过 $skippedLocked · 争议 $disputed · 失败 $failed")
+                emitMessage("完成：成功 ${succeeded.get()} · 跳过 ${skippedLocked.get()} · 待确认 ${disputed.get()} · 失败 ${failed.get()}")
             }
         }
     }
 
     /**
-     * Generates iOS-styled icons (glossy highlight + official squircle crop) from local launcher icons
-     * for all installed apps that currently have no icon.
+     * Parallel clean local-icon crop fallback (AUTO_COVER + squircle, NO ugly backdrop fill or fake gloss).
      */
     fun batchFallbackStyleMissingApps() {
         if (_uiState.value.batch.running) return
@@ -730,48 +781,77 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val sens = _uiState.value.config.badgeSensitivity
-            var ok = 0
+            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            val sem = Semaphore(workers)
+            val pendingMutex = Mutex()
+            val pendingUpdates = linkedMapOf<String, (IconMetaRecord?) -> IconMetaRecord>()
+            val doneCount = AtomicInteger(0)
+            val okCount = AtomicInteger(0)
+
             _uiState.update {
                 it.copy(
                     batch = BatchProgress(
                         running = true,
-                        taskLabel = "生成本机高光圆角兜底图标",
+                        taskLabel = "并行生成本机圆角图标",
                         total = targets.size,
+                        workers = workers,
                     ),
                 )
             }
             try {
-                targets.forEachIndexed { idx, item ->
-                    _uiState.update { it.copy(batch = it.batch.copy(current = idx, currentAppName = item.appName, succeeded = ok)) }
-                    runCatching {
-                        val analysis = repo.generateStyledFromInstalledApp(item.packageName, sens)
-                        repo.updateStore { st ->
-                            val prev = st.records[item.packageName] ?: item.meta
-                            st.copy(
-                                records = st.records + (
-                                    item.packageName to prev.copy(
-                                        source = IconSource.APP_STYLED,
-                                        matchedTrackName = "本机图标优化（高光+圆角）",
-                                        matchedCountry = "RAW",
-                                        isDisputed = false,
-                                        disputeReason = "",
-                                        badgeAnalysis = analysis,
-                                        iconUpdatedAt = System.currentTimeMillis(),
+                coroutineScope {
+                    targets.map { item ->
+                        async(Dispatchers.Default) {
+                            sem.withPermit {
+                                val transform = item.meta.localTransform
+                                runCatching {
+                                    val analysis = repo.generateStyledFromInstalledApp(item.packageName, transform, sens)
+                                    val now = System.currentTimeMillis()
+                                    pendingMutex.withLock {
+                                        pendingUpdates[item.packageName] = { prev ->
+                                            (prev ?: item.meta).copy(
+                                                source = IconSource.APP_STYLED,
+                                                matchedTrackName = "本机裁切（${transform.fillMode.label}）",
+                                                matchedCountry = "RAW",
+                                                isDisputed = false,
+                                                disputeReason = "",
+                                                badgeAnalysis = analysis,
+                                                localTransform = transform,
+                                                iconUpdatedAt = now,
+                                            )
+                                        }
+                                    }
+                                    okCount.incrementAndGet()
+                                }
+                                val done = doneCount.incrementAndGet()
+                                _uiState.update {
+                                    it.copy(
+                                        batch = it.batch.copy(
+                                            current = done,
+                                            currentAppName = item.appName,
+                                            succeeded = okCount.get(),
+                                        ),
                                     )
-                                    ),
-                            )
+                                }
+                            }
                         }
-                        ok++
-                    }
+                    }.awaitAll()
                 }
             } finally {
+                val batch = pendingMutex.withLock { LinkedHashMap(pendingUpdates) }
+                if (batch.isNotEmpty()) {
+                    repo.batchUpdateRecords(batch)
+                }
                 refreshFromStore()
                 _uiState.update { it.copy(batch = BatchProgress(running = false)) }
-                emitMessage("已为 $ok 个本机应用生成高光圆角图标")
+                emitMessage("已并行生成 ${okCount.get()} 个本机圆角图标")
             }
         }
     }
 
+    /**
+     * Multi-threaded local promo-badge analysis across all workspace PNGs.
+     */
     fun scanAllBadgesLocally() {
         if (_uiState.value.batch.running) return
         batchJob = viewModelScope.launch {
@@ -781,38 +861,47 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val sens = _uiState.value.config.badgeSensitivity
-            var suspected = 0
+            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+            val sem = Semaphore(workers)
+            val doneCount = AtomicInteger(0)
+            val suspected = AtomicInteger(0)
+
             _uiState.update {
                 it.copy(
                     batch = BatchProgress(
                         running = true,
-                        taskLabel = "本地图像处理检测牛皮藓",
+                        taskLabel = "并行检测角标异常",
                         total = files.size,
+                        workers = workers,
                     ),
                 )
             }
             try {
-                val results = mutableMapOf<String, BadgeAnalysis>()
-                files.entries.forEachIndexed { idx, (pkg, file) ->
-                    if (idx % 4 == 0) {
-                        _uiState.update { it.copy(batch = it.batch.copy(current = idx, currentAppName = pkg)) }
-                    }
-                    val a = withContext(Dispatchers.Default) { BadgeDetector.analyzeFile(file, sens) }
-                    results[pkg] = a
-                    if (a.isSuspected) suspected++
+                val results: List<Pair<String, BadgeAnalysis>> = coroutineScope {
+                    files.entries.map { (pkg, file) ->
+                        async(Dispatchers.Default) {
+                            sem.withPermit {
+                                val analysis = BadgeDetector.analyzeFile(file, sens)
+                                if (analysis.isSuspected) suspected.incrementAndGet()
+                                val done = doneCount.incrementAndGet()
+                                if (done % 4 == 0 || done == files.size) {
+                                    _uiState.update { it.copy(batch = it.batch.copy(current = done, currentAppName = pkg)) }
+                                }
+                                pkg to analysis
+                            }
+                        }
+                    }.awaitAll()
                 }
-                val updated = repo.updateStore { st ->
-                    val map = st.records.toMutableMap()
-                    results.forEach { (pkg, analysis) ->
-                        val prev = map[pkg] ?: IconMetaRecord(packageName = pkg)
-                        map[pkg] = prev.copy(badgeAnalysis = analysis)
+                val updates = results.associate { (pkg, analysis) ->
+                    pkg to { prev: IconMetaRecord? ->
+                        (prev ?: IconMetaRecord(packageName = pkg)).copy(badgeAnalysis = analysis)
                     }
-                    st.copy(records = map)
                 }
+                val updated = repo.batchUpdateRecords(updates)
                 refreshFromStore(updated)
             } finally {
                 _uiState.update { it.copy(batch = BatchProgress(running = false)) }
-                emitMessage("本地检测完成，发现 $suspected 个疑似牛皮藓图标")
+                emitMessage("检测完成，发现 ${suspected.get()} 个疑似角标图标")
             }
         }
     }
@@ -833,12 +922,13 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 val updated = repo.updateStore { st ->
                     val map = st.records.toMutableMap()
                     val installedPkgs = installedCache.map { it.packageName }.toSet()
+                    val now = System.currentTimeMillis()
                     result.importedPackages.forEach { pkg ->
                         val prev = map[pkg] ?: IconMetaRecord(packageName = pkg)
                         map[pkg] = prev.copy(
                             source = IconSource.MTZ_IMPORT,
                             extraOnlyInMtz = !installedPkgs.contains(pkg),
-                            iconUpdatedAt = System.currentTimeMillis(),
+                            iconUpdatedAt = now,
                         )
                     }
                     val oldMeta = st.config.themeMetadata
@@ -868,7 +958,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
     fun exportMtz(outputUri: Uri) {
         viewModelScope.launch {
             _uiState.update {
-                it.copy(batch = BatchProgress(running = true, taskLabel = "正在打包 HyperOS 4 MTZ", total = 1))
+                it.copy(batch = BatchProgress(running = true, taskLabel = "正在并行打包 MTZ", total = 1))
             }
             try {
                 val store = repo.loadStore()
@@ -883,10 +973,11 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     iconEntries = iconFiles,
                     packageAliases = aliases,
                     dynamicConfig = store.config.dynamicConfig,
+                    exportIconSize = store.config.exportIconSize,
                 )
                 val mb = String.format("%.2f", res.sizeBytes / (1024.0 * 1024.0))
                 val dynCount = DynamicIconEngine.activeDynamicCount(store.config.dynamicConfig)
-                emitMessage("导出成功：${res.iconCount} 静态图标 + $dynCount 动态包 + ${res.aliasEntryCount} 别名（$mb MB）")
+                emitMessage("导出成功：${res.iconCount} 图标(${res.exportIconSize}px) + $dynCount 动态包 + ${res.aliasEntryCount} 别名（$mb MB）")
             } catch (e: Exception) {
                 emitMessage("导出失败：${e.message ?: "未知错误"}")
             } finally {

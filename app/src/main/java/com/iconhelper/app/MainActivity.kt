@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             val controller = remember(mode) {
                 ThemeController(
                     colorSchemeMode = mode,
-                    keyColor = Color(0xFF3478F6),
+                    keyColor = Color(0xFF3482FF),
                 )
             }
 

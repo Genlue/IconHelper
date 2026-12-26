@@ -44,163 +44,172 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.glass.GlassCard
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun DynamicIconsSheet(
     show: Boolean,
-    backdrop: Backdrop,
     initialConfig: DynamicIconConfig,
     onDismiss: () -> Unit,
     onSave: (DynamicIconConfig) -> Unit,
 ) {
     var cfg by remember(show, initialConfig) { mutableStateOf(initialConfig) }
 
-    GlassBottomSheet(
+    OverlayBottomSheet(
         show = show,
-        backdrop = backdrop,
-        title = "特殊系统图标适配（4 项）",
+        title = "特殊系统图标（4 项）",
+        backgroundColor = MiuixTheme.colorScheme.surface,
         onDismissRequest = onDismiss,
-    ) { sheetPadding ->
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .heightIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = sheetPadding.calculateTopPadding() + 4.dp,
-                    bottom = sheetPadding.calculateBottomPadding() + 24.dp,
-                ),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 1. Dynamic Calendar
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
-                        title = "1. 日历（动态 fancy_icons）",
-                        subtitle = "实时星期 + 日期 · com.android.calendar / com.miui.calendar",
+                        title = "日历（动态）",
+                        subtitle = "com.android.calendar / com.miui.calendar",
                         enabled = cfg.calendarEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = false, label = "浅色模式")
-                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = true, label = "深色模式")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = false, label = "浅色")
+                        DynamicPreviewTile(DynamicIconKind.CALENDAR, cfg, darkMode = true, label = "深色")
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("星期强调色", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("星期强调色", fontSize = 14.sp, color = MiuixTheme.colorScheme.onSurface)
                         ColorSwatchRow(
-                            options = listOf("#FF3A2E", "#007AFE", "#14B87A", "#FF9500"),
+                            options = listOf("#FF3A2E", "#3482FF", "#1A9E65", "#D9820B"),
                             selectedHex = cfg.calendarAccentHex,
                             onSelect = { cfg = cfg.copy(calendarAccentHex = it) },
                         )
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
-                        title = "启用动态日历适配",
-                        summary = "含 manifest 与 0-9 动态数字",
+                        title = "启用动态日历",
                         checked = cfg.calendarEnabled,
                         onCheckedChange = { cfg = cfg.copy(calendarEnabled = it) },
                     )
                     SwitchPreference(
-                        title = "跟随系统深浅色切换",
+                        title = "跟随深浅色切换",
                         checked = cfg.calendarAutoDark,
                         onCheckedChange = { cfg = cfg.copy(calendarAutoDark = it) },
                     )
                     SwitchPreference(
                         title = "返回桌面回弹动画",
-                        summary = "BackEaseOut 弹性进场",
                         checked = cfg.calendarBackHomeAnim,
                         onCheckedChange = { cfg = cfg.copy(calendarBackHomeAnim = it) },
                     )
                 }
             }
 
-            // 2. Dynamic Clock (exact reference theme pack assets!)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 2. Dynamic Clock
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
-                        title = "2. 时钟（参考主题动态包）",
-                        subtitle = "实时时/分/秒针 · com.android.deskclock / com.miui.clock",
+                        title = "时钟（动态）",
+                        subtitle = "com.android.deskclock / com.miui.clock",
                         enabled = cfg.clockEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = false, label = "浅色模式")
-                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = true, label = "深色模式")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = false, label = "浅色")
+                        DynamicPreviewTile(DynamicIconKind.CLOCK, cfg, darkMode = true, label = "深色")
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
-                        title = "启用参考主题动态时钟",
-                        summary = "原版表盘与独立指针层",
+                        title = "启用动态时钟",
                         checked = cfg.clockEnabled,
                         onCheckedChange = { cfg = cfg.copy(clockEnabled = it) },
                     )
                     SwitchPreference(
-                        title = "显示扫描秒针（60fps）",
+                        title = "显示扫描秒针",
                         checked = cfg.clockShowSecondHand,
                         onCheckedChange = { cfg = cfg.copy(clockShowSecondHand = it) },
                     )
                     SwitchPreference(
-                        title = "跟随系统深浅色切换",
+                        title = "跟随深浅色切换",
                         checked = cfg.clockAutoDark,
                         onCheckedChange = { cfg = cfg.copy(clockAutoDark = it) },
                     )
                 }
             }
 
-            // 3. App Store (bundled from reference theme pack)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 3. App Store
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
-                        title = "3. 应用商店（参考主题预置）",
-                        subtitle = "App Store 官方图标 · com.xiaomi.market",
+                        title = "应用商店（预置）",
+                        subtitle = "com.xiaomi.market",
                         enabled = cfg.marketEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = false, label = "浅色模式")
-                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = true, label = "深色模式")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = false, label = "浅色")
+                        DynamicPreviewTile(DynamicIconKind.APP_STORE, cfg, darkMode = true, label = "深色")
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
-                        title = "使用预置 App Store 图标",
-                        summary = "同步适配 market 与 DefaultLauncherIcon",
+                        title = "启用预置图标",
                         checked = cfg.marketEnabled,
                         onCheckedChange = { cfg = cfg.copy(marketEnabled = it) },
                     )
                     SwitchPreference(
-                        title = "跟随系统深浅色切换",
+                        title = "跟随深浅色切换",
                         checked = cfg.marketAutoDark,
                         onCheckedChange = { cfg = cfg.copy(marketAutoDark = it) },
                     )
                 }
             }
 
-            // 4. Settings (bundled from reference theme pack)
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 4. Settings
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SpecialCardHeader(
-                        title = "4. 设置（参考主题预置）",
-                        subtitle = "iOS 齿轮图标 · com.android.settings / com.xiaomi.misettings",
+                        title = "设置（预置）",
+                        subtitle = "com.android.settings / com.xiaomi.misettings",
                         enabled = cfg.settingsEnabled,
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = false, label = "浅色模式")
-                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = true, label = "深色模式")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = false, label = "浅色")
+                        DynamicPreviewTile(DynamicIconKind.SETTINGS, cfg, darkMode = true, label = "深色")
                     }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SwitchPreference(
-                        title = "使用预置设置图标",
-                        summary = "同步适配 settings 与 misettings",
+                        title = "启用预置图标",
                         checked = cfg.settingsEnabled,
                         onCheckedChange = { cfg = cfg.copy(settingsEnabled = it) },
                     )
                     SwitchPreference(
-                        title = "跟随系统深浅色切换",
+                        title = "跟随深浅色切换",
                         checked = cfg.settingsAutoDark,
                         onCheckedChange = { cfg = cfg.copy(settingsAutoDark = it) },
                     )
@@ -216,27 +225,32 @@ fun DynamicIconsSheet(
                 insideMargin = PaddingValues(vertical = 13.dp),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text("保存并更新全部 4 项特殊图标", fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("保存并更新", fontSize = 15.sp, color = MiuixTheme.colorScheme.onPrimary, fontWeight = FontWeight.Medium)
             }
         }
     }
 }
 
 @Composable
-private fun SpecialCardHeader(title: String, subtitle: String, enabled: Boolean) {
+private fun SpecialCardHeader(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurface)
             Text(subtitle, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
         Spacer(Modifier.width(8.dp))
         StatusTag(
             if (enabled) "已启用" else "已停用",
-            if (enabled) AppPalette.AccentEmerald else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            if (enabled) AppPalette.Success else MiuixTheme.colorScheme.onSurfaceVariantSummary,
         )
     }
 }
@@ -261,9 +275,9 @@ private fun DynamicPreviewTile(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
-                .size(92.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(if (darkMode) Color(0xFF141720) else Color(0xFFE7ECF5))
+                .size(84.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (darkMode) Color(0xFF1A1A1E) else Color(0xFFECEEF2))
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -272,7 +286,7 @@ private fun DynamicPreviewTile(
                 Image(
                     bitmap = img,
                     contentDescription = label,
-                    modifier = Modifier.size(72.dp),
+                    modifier = Modifier.size(64.dp),
                     contentScale = ContentScale.Fit,
                 )
             }
@@ -295,17 +309,17 @@ private fun ColorSwatchRow(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { hex ->
             val col = remember(hex) {
-                runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(AppPalette.AccentBlue)
+                runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF3482FF))
             }
             val selected = hex.equals(selectedHex, ignoreCase = true)
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(col)
                     .border(
-                        width = if (selected) 2.5.dp else 1.dp,
-                        color = if (selected) MiuixTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
+                        width = if (selected) 2.5.dp else 0.5.dp,
+                        color = if (selected) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.outline.copy(alpha = 0.4f),
                         shape = CircleShape,
                     )
                     .clickable { onSelect(hex) },

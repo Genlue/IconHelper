@@ -1,18 +1,23 @@
 package com.iconhelper.app.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,19 +27,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -45,449 +61,668 @@ import com.iconhelper.app.data.AppIconItem
 import com.iconhelper.app.data.BadgeOverride
 import com.iconhelper.app.data.CandidateIcon
 import com.iconhelper.app.data.IconSource
+import com.iconhelper.app.data.ImageProcessor
+import com.iconhelper.app.data.LocalFillMode
+import com.iconhelper.app.data.LocalIconTransform
 import com.iconhelper.app.data.SystemAppAliases
+import com.iconhelper.app.util.SquirclePath
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.blur.Backdrop
-import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Image
 import top.yukonga.miuix.kmp.icon.symbol.Lock
-import top.yukonga.miuix.kmp.icon.symbol.MagicClone
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.Unlock
+import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IconEditorSheet(
     item: AppIconItem?,
-    backdrop: Backdrop,
+    initialTab: Int,
     searching: Boolean,
     busy: Boolean,
     searchResults: List<CandidateIcon>,
-    applySquircleDefault: Boolean,
     onDismiss: () -> Unit,
     onToggleLock: () -> Unit,
     onSetBadgeOverride: (BadgeOverride, String) -> Unit,
     onSaveAlias: (String, String) -> Unit,
     onSearch: (keyword: String, region: String) -> Unit,
     onApplyCandidate: (CandidateIcon) -> Unit,
-    onLocalImageSelected: (Uri, Boolean) -> Unit,
-    onGenerateFromInstalled: () -> Unit,
+    onApplyLocalTransform: (LocalIconTransform) -> Unit,
+    onLocalImageSelected: (Uri, LocalIconTransform) -> Unit,
     onRemoveIcon: () -> Unit,
 ) {
     val show = item != null
-    var searchKeyword by remember(item?.packageName) { mutableStateOf(item?.effectiveSearchName.orEmpty()) }
-    var selectedRegion by remember(item?.packageName) { mutableStateOf("auto") }
-    var customAlias by remember(item?.packageName) { mutableStateOf(item?.meta?.customAlias.orEmpty()) }
-    var pkgAliases by remember(item?.packageName) { mutableStateOf(item?.meta?.packageAliases?.joinToString(", ").orEmpty()) }
-    var badgeNote by remember(item?.packageName) { mutableStateOf(item?.meta?.badgeNote.orEmpty()) }
-    var squircleLocal by remember(item?.packageName, applySquircleDefault) { mutableStateOf(applySquircleDefault) }
-    val compactMargin = DpSize(14.dp, 11.dp)
+    var activeTab by remember(item?.packageName, initialTab) {
+        mutableIntStateOf(initialTab.coerceIn(0, 2))
+    }
+
+    OverlayBottomSheet(
+        show = show,
+        title = item?.appName ?: "",
+        backgroundColor = MiuixTheme.colorScheme.surface,
+        onDismissRequest = onDismiss,
+    ) {
+        if (item == null) return@OverlayBottomSheet
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Compact comparison header
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (item.isInstalled) {
+                        InstalledAppIcon(item.packageName, size = 40.dp)
+                        Text(
+                            text = " → ",
+                            fontSize = 14.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    WorkspaceIconPreview(
+                        iconFilePath = item.iconFilePath,
+                        updatedAt = item.meta.iconUpdatedAt,
+                        size = 48.dp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = statusSourceLabel(item),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.packageName,
+                            fontSize = 11.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (busy) {
+                        InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (item.meta.locked) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                else MiuixTheme.colorScheme.surfaceVariant,
+                            )
+                            .clickable(onClick = onToggleLock),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SymbolIcon(
+                            symbol = if (item.meta.locked) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.Unlock,
+                            contentDescription = if (item.meta.locked) "解除锁定" else "锁定",
+                            modifier = Modifier.size(16.dp),
+                            tint = if (item.meta.locked) MiuixTheme.colorScheme.primary
+                            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+
+            // 3 focused tabs
+            TabRowWithContour(
+                tabs = listOf("搜图标", "本机裁切", "更多"),
+                selectedTabIndex = activeTab,
+                onTabSelected = { activeTab = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            when (activeTab) {
+                0 -> SearchTabContent(
+                    item = item,
+                    searching = searching,
+                    searchResults = searchResults,
+                    onSearch = onSearch,
+                    onApplyCandidate = onApplyCandidate,
+                )
+
+                1 -> LocalCropTabContent(
+                    item = item,
+                    onApplyLocalTransform = onApplyLocalTransform,
+                    onLocalImageSelected = onLocalImageSelected,
+                )
+
+                2 -> MoreTabContent(
+                    item = item,
+                    onSetBadgeOverride = onSetBadgeOverride,
+                    onSaveAlias = onSaveAlias,
+                    onRemoveIcon = onRemoveIcon,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchTabContent(
+    item: AppIconItem,
+    searching: Boolean,
+    searchResults: List<CandidateIcon>,
+    onSearch: (String, String) -> Unit,
+    onApplyCandidate: (CandidateIcon) -> Unit,
+) {
+    var searchKeyword by remember(item.packageName) { mutableStateOf(item.effectiveSearchName) }
+    var selectedRegion by remember(item.packageName) { mutableStateOf("auto") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextField(
+                value = searchKeyword,
+                onValueChange = { searchKeyword = it },
+                label = "关键词 / App Store 链接 / ID",
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                insideMargin = DpSize(14.dp, 11.dp),
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { onSearch(searchKeyword, selectedRegion) },
+                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                SymbolIcon(
+                    symbol = MiuixIcons.Symbol.Search,
+                    contentDescription = "搜索",
+                    modifier = Modifier.size(16.dp),
+                    tint = MiuixTheme.colorScheme.onPrimary,
+                )
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val regions = listOf(
+                "auto" to "CN优先",
+                "cn" to "CN",
+                "us" to "US",
+                "hk" to "HK",
+                "tw" to "TW",
+                "jp" to "JP",
+                "kr" to "KR",
+            )
+            items(regions) { (code, label) ->
+                FilterChipPill(
+                    label = label,
+                    selected = selectedRegion == code,
+                    onClick = { selectedRegion = code },
+                )
+            }
+        }
+
+        val ruleTerms = remember(item.packageName, item.appName) {
+            SystemAppAliases.ruleFor(item.packageName, item.appName)?.suggestedTerms.orEmpty()
+        }
+        if (ruleTerms.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(ruleTerms) { term ->
+                    StatusTag(
+                        text = "推荐: $term",
+                        color = AppPalette.Warning,
+                        modifier = Modifier.clickable {
+                            searchKeyword = term
+                            onSearch(term, selectedRegion)
+                        },
+                    )
+                }
+            }
+        }
+
+        if (searching) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("正在检索 App Store...", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        } else if (searchResults.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    searchResults.take(10).forEachIndexed { idx, cand ->
+                        if (idx > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        CandidateRow(candidate = cand, onSelect = { onApplyCandidate(cand) })
+                    }
+                }
+            }
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "输入应用名点击搜索，即可获取 1024px 官方圆角图标；若无合适结果，可切换到「本机裁切」调整原图标。",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Interactive local icon & picked-image cropper:
+ * - Drag directly to pan, pinch to zoom inside the real iOS squircle clip line
+ * - Zero forced backdrop fill, zero fake shadow, zero forced gloss!
+ */
+@Composable
+private fun LocalCropTabContent(
+    item: AppIconItem,
+    onApplyLocalTransform: (LocalIconTransform) -> Unit,
+    onLocalImageSelected: (Uri, LocalIconTransform) -> Unit,
+) {
+    val context = LocalContext.current
+    var transform by remember(item.packageName) { mutableStateOf(item.meta.localTransform) }
+    var pickedUri by remember(item.packageName) { mutableStateOf<Uri?>(null) }
+    var source by remember(item.packageName) { mutableStateOf<ImageProcessor.InstalledIconSource?>(null) }
+    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
         if (uri != null) {
-            onLocalImageSelected(uri, squircleLocal)
+            pickedUri = uri
         }
     }
 
-    LaunchedEffect(item?.packageName) {
-        if (item != null && searchResults.isEmpty()) {
-            val hint = item.effectiveSearchName
-            if (hint.isNotBlank()) searchKeyword = hint
-        }
-    }
-
-    GlassBottomSheet(
-        show = show,
-        backdrop = backdrop,
-        title = item?.appName ?: "",
-        onDismissRequest = onDismiss,
-    ) { sheetPadding ->
-        if (item == null) return@GlassBottomSheet
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 620.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = sheetPadding.calculateTopPadding() + 4.dp,
-                    bottom = sheetPadding.calculateBottomPadding() + 24.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            // Top preview comparison GlassCard
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (item.isInstalled) {
-                                    InstalledAppIcon(item.packageName, size = 54.dp)
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(RoundedCornerShape(13.dp))
-                                            .background(MiuixTheme.colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("MTZ", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                                    }
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text("本机", fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            }
-                            Text(
-                                text = "  →  ",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                WorkspaceIconPreview(
-                                    iconFilePath = item.iconFilePath,
-                                    updatedAt = item.meta.iconUpdatedAt,
-                                    size = 64.dp,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text("导出 1024px", fontSize = 10.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            if (busy) {
-                                InfiniteProgressIndicator(modifier = Modifier.size(22.dp))
-                            }
-                            val srcLabel = when (item.meta.source) {
-                                IconSource.DYNAMIC -> "动态图标 · fancy_icons"
-                                IconSource.ITUNES -> "App Store · ${item.meta.matchedCountry}"
-                                IconSource.LOCAL_IMAGE -> "本地图片替换"
-                                IconSource.APP_STYLED -> "本机高光圆角"
-                                IconSource.MTZ_IMPORT -> "导入自 MTZ"
-                                IconSource.NONE -> "尚未配置"
-                            }
-                            StatusTag(
-                                text = srcLabel,
-                                color = when (item.meta.source) {
-                                    IconSource.DYNAMIC -> AppPalette.AccentViolet
-                                    IconSource.APP_STYLED -> AppPalette.AccentIndigo
-                                    IconSource.LOCAL_IMAGE -> AppPalette.AccentCyan
-                                    IconSource.ITUNES -> AppPalette.AccentBlue
-                                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                },
-                            )
-                            if (item.meta.locked) {
-                                StatusTag("已锁定 · 不动", AppPalette.AccentBlue)
-                            }
-                            if (item.hasBadge) {
-                                StatusTag(
-                                    if (item.meta.badgeOverride == BadgeOverride.MANUAL_AD_BADGE) "手动标注牛皮藓" else "疑似牛皮藓 ${item.meta.badgeAnalysis.score}",
-                                    AppPalette.AccentRed,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = item.packageName,
-                        fontSize = 11.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (item.meta.isDisputed && item.meta.disputeReason.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "争议提示：${item.meta.disputeReason}",
-                            fontSize = 11.sp,
-                            color = AppPalette.AccentAmber,
-                        )
-                    }
-                    if (item.meta.badgeAnalysis.tags.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            item.meta.badgeAnalysis.tags.forEach { tag ->
-                                StatusTag(tag, AppPalette.AccentRed)
-                            }
-                        }
-                    }
-                }
+    // Load source bitmap (picked image takes priority over installed app icon)
+    LaunchedEffect(item.packageName, pickedUri) {
+        val loaded = withContext(Dispatchers.IO) {
+            val uri = pickedUri
+            if (uri != null) {
+                val raw = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                val bmp = raw?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                bmp?.let { ImageProcessor.InstalledIconSource(isAdaptive = false, fullBitmap = it) }
+            } else if (item.isInstalled) {
+                ImageProcessor.extractInstalledIconSource(context, item.packageName, 420)
+            } else {
+                null
             }
+        }
+        source?.recycle()
+        source = loaded
+        // Default to ADAPTIVE_FULL only when user hasn't picked another mode? Keep user's saved transform!
+    }
 
-            // Quick lock + local image
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    DisposableEffect(item.packageName) {
+        onDispose {
+            source?.recycle()
+            source = null
+        }
+    }
+
+    // Render live preview whenever source or transform changes
+    LaunchedEffect(source, transform) {
+        val src = source ?: run {
+            previewBitmap = null
+            return@LaunchedEffect
+        }
+        val rendered = withContext(Dispatchers.Default) {
+            ImageProcessor.renderWithTransform(src, transform, 288).asImageBitmap()
+        }
+        previewBitmap = rendered
+    }
+
+    val previewSizeDp = 168.dp
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Live interactive preview with direct pan/zoom gestures
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp, horizontal = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Button(
-                    onClick = onToggleLock,
-                    modifier = Modifier.weight(1f),
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-                    colors = if (item.meta.locked) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors(),
-                ) {
-                    SymbolIcon(
-                        symbol = if (item.meta.locked) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.Unlock,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (item.meta.locked) Color.White else MiuixTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (item.meta.locked) "已锁定(不动)" else "锁定为不动",
-                        fontSize = 12.sp,
-                        color = if (item.meta.locked) Color.White else MiuixTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                    )
-                }
-
-                Button(
-                    onClick = { imagePicker.launch("image/*") },
-                    modifier = Modifier.weight(1f),
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
-                ) {
-                    SymbolIcon(
-                        symbol = MiuixIcons.Symbol.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("本地图片", fontSize = 12.sp, maxLines = 1)
-                }
-            }
-
-            if (item.isInstalled) {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onGenerateFromInstalled,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SettingsIconBadge(MiuixIcons.Symbol.MagicClone, AppPalette.AccentIndigo, size = 36.dp, iconSize = 20.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "用本机图标生成（同款高光 + iOS 圆角）",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "适合无对应 iOS 版的应用，自动裁切 1024px PNG",
-                                fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Manual badge override
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("牛皮藓标注（本地检测 + 手动记录）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        FilterChipPill(
-                            label = "自动判断",
-                            selected = item.meta.badgeOverride == BadgeOverride.AUTO,
-                            onClick = { onSetBadgeOverride(BadgeOverride.AUTO, badgeNote) },
-                        )
-                        FilterChipPill(
-                            label = "标注牛皮藓",
-                            selected = item.meta.badgeOverride == BadgeOverride.MANUAL_AD_BADGE,
-                            onClick = { onSetBadgeOverride(BadgeOverride.MANUAL_AD_BADGE, badgeNote) },
-                        )
-                        FilterChipPill(
-                            label = "标记干净",
-                            selected = item.meta.badgeOverride == BadgeOverride.MANUAL_CLEAN,
-                            onClick = { onSetBadgeOverride(BadgeOverride.MANUAL_CLEAN, badgeNote) },
-                        )
-                    }
-                    TextField(
-                        value = badgeNote,
-                        onValueChange = { badgeNote = it },
-                        label = "备注（例如：618活动角标）",
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        insideMargin = compactMargin,
-                    )
-                }
-            }
-
-            // App Store search
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("App Store 搜索替换（1024px 官方圆角 PNG）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextField(
-                            value = searchKeyword,
-                            onValueChange = { searchKeyword = it },
-                            label = "关键词 / App Store 链接 / ID",
-                            useLabelAsPlaceholder = true,
-                            singleLine = true,
-                            insideMargin = compactMargin,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Button(
-                            onClick = { onSearch(searchKeyword, selectedRegion) },
-                            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            SymbolIcon(
-                                symbol = MiuixIcons.Symbol.Search,
-                                contentDescription = "搜索",
-                                modifier = Modifier.size(16.dp),
-                                tint = Color.White,
-                            )
-                        }
-                    }
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val regions = listOf(
-                            "auto" to "CN优先",
-                            "cn" to "CN",
-                            "us" to "US",
-                            "hk" to "HK",
-                            "tw" to "TW",
-                            "jp" to "JP",
-                            "kr" to "KR",
-                        )
-                        items(regions) { (code, label) ->
-                            FilterChipPill(
-                                label = label,
-                                selected = selectedRegion == code,
-                                onClick = { selectedRegion = code },
-                            )
-                        }
-                    }
-
-                    val ruleTerms = remember(item.packageName, item.appName) {
-                        SystemAppAliases.ruleFor(item.packageName, item.appName)?.suggestedTerms.orEmpty()
-                    }
-                    if (ruleTerms.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(ruleTerms) { term ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(AppPalette.AccentAmber.copy(alpha = 0.14f))
-                                        .clickable {
-                                            searchKeyword = term
-                                            onSearch(term, selectedRegion)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
-                                    Text("推荐: $term", fontSize = 11.sp, color = AppPalette.AccentAmber)
-                                }
+                Box(
+                    modifier = Modifier
+                        .size(previewSizeDp)
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val w = size.width.coerceAtLeast(1).toFloat()
+                                val h = size.height.coerceAtLeast(1).toFloat()
+                                transform = transform.copy(
+                                    scale = (transform.scale * zoom).coerceIn(0.55f, 2.2f),
+                                    offsetX = (transform.offsetX + pan.x / w).coerceIn(-0.45f, 0.45f),
+                                    offsetY = (transform.offsetY + pan.y / h).coerceIn(-0.45f, 0.45f),
+                                )
                             }
-                        }
-                    }
-
-                    if (searching) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("正在检索 App Store iOS 图标...", fontSize = 12.sp)
-                        }
-                    } else if (searchResults.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            searchResults.take(10).forEach { cand ->
-                                CandidateRow(
-                                    candidate = cand,
-                                    onSelect = { onApplyCandidate(cand) },
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Subtle neutral checkerboard so transparency is easy to judge
+                    Canvas(modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))) {
+                        val cell = 10.dp.toPx()
+                        val light = Color(0xFFEAECEF)
+                        val dark = Color(0xFFDCDFE4)
+                        val cols = (size.width / cell).toInt() + 1
+                        val rows = (size.height / cell).toInt() + 1
+                        for (r in 0 until rows) {
+                            for (c in 0 until cols) {
+                                drawRect(
+                                    color = if ((r + c) % 2 == 0) light else dark,
+                                    topLeft = Offset(c * cell, r * cell),
+                                    size = Size(cell, cell),
                                 )
                             }
                         }
                     }
-                }
-            }
 
-            // Alias editor
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("应用名别名 & 包名别名", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    TextField(
-                        value = customAlias,
-                        onValueChange = { customAlias = it },
-                        label = "搜索别名（如：Photos / 微信 / 替代名）",
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        insideMargin = compactMargin,
-                    )
-                    TextField(
-                        value = pkgAliases,
-                        onValueChange = { pkgAliases = it },
-                        label = "MTZ 包名别名（逗号分隔，导出同步写入）",
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        insideMargin = compactMargin,
-                    )
+                    val bmp = previewBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "预览",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                        )
+                    } else {
+                        Text(
+                            text = if (item.isInstalled) "加载中..." else "请先选择图片",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+
+                    // Crisp squircle cut-line overlay so user sees exact iOS corner boundary
+                    if (transform.applySquircle) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val path = SquirclePath.createForSize(size.width).asComposePath()
+                            drawPath(
+                                path = path,
+                                color = Color(0xFF3482FF).copy(alpha = 0.65f),
+                                style = Stroke(width = 1.5.dp.toPx()),
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "可直接在预览框上拖动移动、双指缩放",
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+
+                // Mode pills
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val modes = LocalFillMode.entries.filter { mode ->
+                        mode != LocalFillMode.ADAPTIVE_FULL || source?.isAdaptive == true
+                    }
+                    items(modes) { mode ->
+                        FilterChipPill(
+                            label = mode.label,
+                            selected = transform.fillMode == mode,
+                            onClick = { transform = transform.copy(fillMode = mode) },
+                            horizontalPadding = 10.dp,
+                        )
+                    }
+                }
+
+                // Simple solid background swatches (shown ONLY when user explicitly picks SOLID_BG)
+                if (transform.fillMode == LocalFillMode.SOLID_BG) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FilterChipPill(
-                            label = if (squircleLocal) "本地图圆角: 开" else "本地图圆角: 关",
-                            selected = squircleLocal,
-                            onClick = { squircleLocal = !squircleLocal },
-                        )
-                        Button(
-                            onClick = { onSaveAlias(customAlias, pkgAliases) },
-                            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            colors = ButtonDefaults.buttonColorsPrimary(),
-                        ) {
-                            Text("保存别名", fontSize = 12.sp, color = Color.White)
+                        Text("底色", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        listOf("#FFFFFF", "#F2F3F5", "#1C1C1E", "#000000").forEach { hex ->
+                            val col = Color(android.graphics.Color.parseColor(hex))
+                            val selected = transform.bgColorHex.equals(hex, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(col)
+                                    .border(
+                                        width = if (selected) 2.dp else 0.8.dp,
+                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { transform = transform.copy(bgColorHex = hex) },
+                            )
                         }
                     }
                 }
             }
+        }
 
-            if (item.hasIcon) {
+        // Precision sliders
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TransformSliderRow(
+                    label = "缩放",
+                    valueText = "${(transform.scale * 100).roundToInt()}%",
+                    value = transform.scale,
+                    range = 0.55f..2.20f,
+                    onValueChange = { transform = transform.copy(scale = it) },
+                )
+                TransformSliderRow(
+                    label = "水平移动",
+                    valueText = "${(transform.offsetX * 100).roundToInt()}%",
+                    value = transform.offsetX,
+                    range = -0.45f..0.45f,
+                    onValueChange = { transform = transform.copy(offsetX = it) },
+                )
+                TransformSliderRow(
+                    label = "垂直移动",
+                    valueText = "${(transform.offsetY * 100).roundToInt()}%",
+                    value = transform.offsetY,
+                    range = -0.45f..0.45f,
+                    onValueChange = { transform = transform.copy(offsetY = it) },
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     TextButton(
-                        text = "从 MTZ 移除此图标",
-                        onClick = onRemoveIcon,
-                        insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.textButtonColors(textColor = AppPalette.AccentRed),
+                        text = "重置参数",
+                        onClick = {
+                            transform = LocalIconTransform(
+                                applySquircle = transform.applySquircle,
+                                applyEdgeGloss = false,
+                                fillMode = transform.fillMode,
+                                bgColorHex = transform.bgColorHex,
+                            )
+                        },
+                        insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
+            }
+        }
+
+        // Simple switches
+        Card(modifier = Modifier.fillMaxWidth()) {
+            SwitchPreference(
+                title = "保持 iOS 圆角裁切",
+                checked = transform.applySquircle,
+                onCheckedChange = { transform = transform.copy(applySquircle = it) },
+            )
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            SwitchPreference(
+                title = "添加边缘微高光",
+                summary = "默认关闭，避免与原图自带渐变/阴影冲突",
+                checked = transform.applyEdgeGloss,
+                onCheckedChange = { transform = transform.copy(applyEdgeGloss = it) },
+            )
+        }
+
+        // Actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = { imagePicker.launch("image/*") },
+                modifier = Modifier.weight(1f),
+                insideMargin = PaddingValues(vertical = 12.dp),
+            ) {
+                Text(if (pickedUri != null) "换一张图片" else "选本地图片", fontSize = 13.sp, maxLines = 1)
+            }
+            Button(
+                onClick = {
+                    val uri = pickedUri
+                    if (uri != null) {
+                        onLocalImageSelected(uri, transform)
+                    } else {
+                        onApplyLocalTransform(transform)
+                    }
+                },
+                enabled = source != null,
+                modifier = Modifier.weight(1f),
+                insideMargin = PaddingValues(vertical = 12.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("应用裁切", fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransformSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label, fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurface)
+            Text(valueText, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun MoreTabContent(
+    item: AppIconItem,
+    onSetBadgeOverride: (BadgeOverride, String) -> Unit,
+    onSaveAlias: (String, String) -> Unit,
+    onRemoveIcon: () -> Unit,
+) {
+    var customAlias by remember(item.packageName) { mutableStateOf(item.meta.customAlias) }
+    var pkgAliases by remember(item.packageName) { mutableStateOf(item.meta.packageAliases.joinToString(", ")) }
+    var badgeNote by remember(item.packageName) { mutableStateOf(item.meta.badgeNote) }
+    val compactMargin = DpSize(14.dp, 11.dp)
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("角标异常标注", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    FilterChipPill(
+                        label = "自动检测",
+                        selected = item.meta.badgeOverride == BadgeOverride.AUTO,
+                        onClick = { onSetBadgeOverride(BadgeOverride.AUTO, badgeNote) },
+                    )
+                    FilterChipPill(
+                        label = "标注异常",
+                        selected = item.meta.badgeOverride == BadgeOverride.MANUAL_AD_BADGE,
+                        onClick = { onSetBadgeOverride(BadgeOverride.MANUAL_AD_BADGE, badgeNote) },
+                    )
+                    FilterChipPill(
+                        label = "标记干净",
+                        selected = item.meta.badgeOverride == BadgeOverride.MANUAL_CLEAN,
+                        onClick = { onSetBadgeOverride(BadgeOverride.MANUAL_CLEAN, badgeNote) },
+                    )
+                }
+                TextField(
+                    value = badgeNote,
+                    onValueChange = { badgeNote = it },
+                    label = "备注（例如：活动角标）",
+                    useLabelAsPlaceholder = true,
+                    singleLine = true,
+                    insideMargin = compactMargin,
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("搜索别名与包名别名", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                TextField(
+                    value = customAlias,
+                    onValueChange = { customAlias = it },
+                    label = "App Store 搜索别名",
+                    useLabelAsPlaceholder = true,
+                    singleLine = true,
+                    insideMargin = compactMargin,
+                )
+                TextField(
+                    value = pkgAliases,
+                    onValueChange = { pkgAliases = it },
+                    label = "导出同步写入的包名（逗号分隔）",
+                    useLabelAsPlaceholder = true,
+                    singleLine = true,
+                    insideMargin = compactMargin,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(
+                        onClick = { onSaveAlias(customAlias, pkgAliases) },
+                        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text("保存别名", fontSize = 13.sp, color = MiuixTheme.colorScheme.onPrimary)
+                    }
+                }
+            }
+        }
+
+        if (item.hasIcon) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    text = "移除此图标",
+                    onClick = onRemoveIcon,
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.textButtonColors(textColor = AppPalette.Danger),
+                )
             }
         }
     }
@@ -501,25 +736,23 @@ private fun CandidateRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f))
             .clickable(onClick = onSelect)
-            .padding(8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
             model = candidate.thumbnailUrl(),
             contentDescription = candidate.trackName,
             modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(11.dp)),
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp)),
             contentScale = ContentScale.Crop,
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = candidate.trackName,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -532,14 +765,17 @@ private fun CandidateRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            StatusTag(candidate.country, if (candidate.country == "CN") AppPalette.AccentEmerald else AppPalette.AccentBlue)
+            StatusTag(
+                text = candidate.country,
+                color = if (candidate.country == "CN") AppPalette.Success else MiuixTheme.colorScheme.primary,
+            )
             if (candidate.visualScore != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "文${candidate.matchScore}%·图${candidate.visualScore}%",
-                    fontSize = 9.5.sp,
+                    text = "文${candidate.matchScore} · 图${candidate.visualScore}",
+                    fontSize = 10.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
             } else if (candidate.matchScore > 0) {
@@ -552,4 +788,13 @@ private fun CandidateRow(
             }
         }
     }
+}
+
+private fun statusSourceLabel(item: AppIconItem): String = when (item.meta.source) {
+    IconSource.DYNAMIC -> item.meta.matchedTrackName.ifBlank { "特殊系统图标" }
+    IconSource.ITUNES -> "App Store · ${item.meta.matchedCountry}"
+    IconSource.LOCAL_IMAGE -> "本地图片"
+    IconSource.APP_STYLED -> "本机裁切 · ${item.meta.localTransform.fillMode.label}"
+    IconSource.MTZ_IMPORT -> "导入自 MTZ"
+    IconSource.NONE -> if (item.meta.isDisputed) "待人工确认" else "尚未配置图标"
 }

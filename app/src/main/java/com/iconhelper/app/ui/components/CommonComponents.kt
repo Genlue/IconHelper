@@ -1,20 +1,13 @@
 package com.iconhelper.app.ui.components
 
 import android.graphics.drawable.Drawable
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,15 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -50,85 +40,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
+/**
+ * Disciplined HyperOS / Miuix semantic color palette.
+ */
 object AppPalette {
-    val AccentBlue = Color(0xFF3478F6)
-    val AccentIndigo = Color(0xFF5E5CE6)
-    val AccentEmerald = Color(0xFF14B87A)
-    val AccentAmber = Color(0xFFF59E0B)
-    val AccentRed = Color(0xFFEF4444)
-    val AccentCyan = Color(0xFF0EA5E9)
-    val AccentViolet = Color(0xFF8B5CF6)
+    val Success = Color(0xFF1A9E65)
+    val Warning = Color(0xFFD9820B)
+    val Danger = Color(0xFFD93F3C)
 }
 
 private val appIconCache = mutableMapOf<String, ImageBitmap>()
-
-@Composable
-fun isAppDarkTheme(): Boolean = MiuixTheme.colorScheme.surface.luminance() < 0.45f
-
-/**
- * Luminous HyperOS 4 ambient mesh background so liquid-glass bars, cards, and sheets
- * have subtle chromatic depth to refract as content scrolls beneath them.
- */
-@Composable
-fun AmbientMeshBackground(modifier: Modifier = Modifier) {
-    val dark = isAppDarkTheme()
-    val base = if (dark) Color(0xFF0B0E17) else Color(0xFFF2F5FC)
-    val c1 = if (dark) Color(0xFF1E3A8A).copy(alpha = 0.34f) else Color(0xFF7CB4FF).copy(alpha = 0.24f)
-    val c2 = if (dark) Color(0xFF4C1D95).copy(alpha = 0.28f) else Color(0xFFC4B5FD).copy(alpha = 0.24f)
-    val c3 = if (dark) Color(0xFF0F766E).copy(alpha = 0.22f) else Color(0xFF67E8F9).copy(alpha = 0.18f)
-    val c4 = if (dark) Color(0xFF312E81).copy(alpha = 0.26f) else Color(0xFFFBCFE8).copy(alpha = 0.16f)
-
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .background(base),
-    ) {
-        val w = size.width
-        val h = size.height
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(c1, Color.Transparent),
-                center = Offset(w * 0.12f, h * 0.08f),
-                radius = w * 0.85f,
-            ),
-            center = Offset(w * 0.12f, h * 0.08f),
-            radius = w * 0.85f,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(c2, Color.Transparent),
-                center = Offset(w * 0.92f, h * 0.18f),
-                radius = w * 0.78f,
-            ),
-            center = Offset(w * 0.92f, h * 0.18f),
-            radius = w * 0.78f,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(c3, Color.Transparent),
-                center = Offset(w * 0.18f, h * 0.76f),
-                radius = w * 0.82f,
-            ),
-            center = Offset(w * 0.18f, h * 0.76f),
-            radius = w * 0.82f,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(c4, Color.Transparent),
-                center = Offset(w * 0.86f, h * 0.88f),
-                radius = w * 0.76f,
-            ),
-            center = Offset(w * 0.86f, h * 0.88f),
-            radius = w * 0.76f,
-        )
-    }
-}
 
 @Composable
 fun SymbolIcon(
@@ -143,39 +69,6 @@ fun SymbolIcon(
         modifier = modifier,
         tint = tint,
     )
-}
-
-/**
- * Crisp HyperOS / iOS Settings-style colored rounded-square icon tile.
- */
-@Composable
-fun SettingsIconBadge(
-    symbol: VariableSymbol,
-    accent: Color,
-    size: Dp = 32.dp,
-    iconSize: Dp = 18.dp,
-) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(9.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        accent.copy(alpha = 0.92f),
-                        accent.copy(alpha = 0.72f),
-                    ),
-                ),
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        SymbolIcon(
-            symbol = symbol,
-            contentDescription = null,
-            modifier = Modifier.size(iconSize),
-            tint = Color.White,
-        )
-    }
 }
 
 /**
@@ -210,36 +103,41 @@ fun InstalledAppIcon(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+            .background(MiuixTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         val current = bitmap
         if (current != null) {
-            Image(
-                bitmap = current,
-                contentDescription = packageName,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
+            ImageIconBitmap(bitmap = current, description = packageName)
         } else {
             Text(
                 text = packageName.substringAfterLast('.').take(1).uppercase(),
-                style = MiuixTheme.textStyles.body2,
+                fontSize = (size.value * 0.34f).sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
 }
 
+@Composable
+private fun ImageIconBitmap(bitmap: ImageBitmap, description: String) {
+    androidx.compose.foundation.Image(
+        bitmap = bitmap,
+        contentDescription = description,
+        modifier = Modifier.fillMaxSize(),
+        contentScale = ContentScale.Crop,
+    )
+}
+
 /**
- * Displays a fetched / local / styled 1024px PNG icon from the workspace directory.
+ * Displays a fetched / local / cropped workspace PNG icon.
  */
 @Composable
 fun WorkspaceIconPreview(
     iconFilePath: String?,
     updatedAt: Long,
-    size: Dp = 48.dp,
+    size: Dp = 46.dp,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -248,8 +146,8 @@ fun WorkspaceIconPreview(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(0.6.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.24f), shape),
+            .background(MiuixTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .border(0.5.dp, MiuixTheme.colorScheme.outline.copy(alpha = 0.25f), shape),
         contentAlignment = Alignment.Center,
     ) {
         if (!iconFilePath.isNullOrBlank()) {
@@ -268,7 +166,7 @@ fun WorkspaceIconPreview(
             Text(
                 text = "待补",
                 fontSize = 10.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }
@@ -283,7 +181,7 @@ fun StatusTag(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.14f))
+            .background(color.copy(alpha = 0.12f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
@@ -304,31 +202,29 @@ fun FilterChipPill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 11.dp,
 ) {
-    val dark = isAppDarkTheme()
-    val bg = when {
-        selected -> AppPalette.AccentBlue
-        dark -> Color.White.copy(alpha = 0.10f)
-        else -> Color.White.copy(alpha = 0.74f)
+    val bg = if (selected) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.surfaceContainerHigh
     }
-    val borderColor = when {
-        selected -> Color.White.copy(alpha = 0.28f)
-        dark -> Color.White.copy(alpha = 0.12f)
-        else -> Color.Black.copy(alpha = 0.05f)
+    val fg = if (selected) {
+        MiuixTheme.colorScheme.onPrimary
+    } else {
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
     }
-    val fg = if (selected) Color.White else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.80f)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(0.6.dp, borderColor, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = horizontalPadding, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,
@@ -337,102 +233,15 @@ fun FilterChipPill(
     }
 }
 
-@Composable
-fun StatMetricCard(
-    title: String,
-    value: String,
-    subtitle: String,
-    symbol: VariableSymbol,
-    accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    GlassCard(
-        modifier = modifier,
-        onClick = onClick,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SymbolIcon(
-                        symbol = symbol,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = accent,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = title,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = value,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
 object NavIcons {
-    val Home: ImageVector by lazy {
-        ImageVector.Builder("NavHome", 24.dp, 24.dp, 24f, 24f).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(3.5f, 10.5f)
-                lineTo(12f, 3.5f)
-                lineTo(20.5f, 10.5f)
-                moveTo(5.5f, 9.5f)
-                lineTo(5.5f, 19f)
-                curveTo(5.5f, 19.8f, 6.2f, 20.5f, 7f, 20.5f)
-                lineTo(17f, 20.5f)
-                curveTo(17.8f, 20.5f, 18.5f, 19.8f, 18.5f, 19f)
-                lineTo(18.5f, 9.5f)
-                moveTo(10f, 20.5f)
-                lineTo(10f, 14.5f)
-                lineTo(14f, 14.5f)
-                lineTo(14f, 20.5f)
-            }
-        }.build()
-    }
-
-    val Grid: ImageVector by lazy {
-        ImageVector.Builder("NavGrid", 24.dp, 24.dp, 24f, 24f).apply {
+    val Apps: ImageVector by lazy {
+        ImageVector.Builder("NavApps", 24.dp, 24.dp, 24f, 24f).apply {
             val s = 7f
             listOf(3.5f to 3.5f, 13.5f to 3.5f, 3.5f to 13.5f, 13.5f to 13.5f).forEach { (x, y) ->
                 path(
                     fill = null,
                     stroke = SolidColor(Color.Black),
-                    strokeLineWidth = 1.9f,
+                    strokeLineWidth = 1.85f,
                     strokeLineJoin = StrokeJoin.Round,
                 ) {
                     moveTo(x + 2f, y)
@@ -450,12 +259,12 @@ object NavIcons {
         }.build()
     }
 
-    val Alert: ImageVector by lazy {
-        ImageVector.Builder("NavAlert", 24.dp, 24.dp, 24f, 24f).apply {
+    val Review: ImageVector by lazy {
+        ImageVector.Builder("NavReview", 24.dp, 24.dp, 24f, 24f).apply {
             path(
                 fill = null,
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
+                strokeLineWidth = 1.85f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
@@ -471,12 +280,12 @@ object NavIcons {
         }.build()
     }
 
-    val Package: ImageVector by lazy {
-        ImageVector.Builder("NavPackage", 24.dp, 24.dp, 24f, 24f).apply {
+    val Theme: ImageVector by lazy {
+        ImageVector.Builder("NavTheme", 24.dp, 24.dp, 24f, 24f).apply {
             path(
                 fill = null,
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.9f,
+                strokeLineWidth = 1.85f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
