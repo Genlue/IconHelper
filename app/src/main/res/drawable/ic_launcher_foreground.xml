@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft drop shadow layer under the 2x2 squircle grid -->
+    <path
+        android:fillColor="#280D1642"
+        android:pathData="M34.5,27 H45.5 C49.5,27 52.5,30 52.5,34 V45 C52.5,49 49.5,52 45.5,52 H34.5 C30.5,52 27.5,49 27.5,45 V34 C27.5,30 30.5,27 34.5,27 Z" />
+    <path
+        android:fillColor="#280D1642"
+        android:pathData="M62.5,27 H73.5 C77.5,27 80.5,30 80.5,34 V45 C80.5,49 77.5,52 73.5,52 H62.5 C58.5,52 55.5,49 55.5,45 V34 C55.5,30 58.5,27 62.5,27 Z" />
+    <path
+        android:fillColor="#280D1642"
+        android:pathData="M34.5,55 H45.5 C49.5,55 52.5,58 52.5,62 V73 C52.5,77 49.5,80 45.5,80 H34.5 C30.5,80 27.5,77 27.5,73 V62 C27.5,58 30.5,55 34.5,55 Z" />
+    <path
+        android:fillColor="#280D1642"
+        android:pathData="M62.5,55 H73.5 C77.5,55 80.5,58 80.5,62 V73 C80.5,77 77.5,80 73.5,80 H62.5 C58.5,80 55.5,77 55.5,73 V62 C55.5,58 58.5,55 62.5,55 Z" />
+
+    <!-- Top-left tile: Frosted white squircle (representing pure clean iOS icon) -->
+    <path android:pathData="M34,26 H46 C49.87,26 52.5,28.63 52.5,32.5 V44.5 C52.5,48.37 49.87,51 46,51 H34 C30.13,51 27.5,48.37 27.5,44.5 V32.5 C27.5,28.63 30.13,26 34,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="28"
+                android:startY="26"
+                android:endX="52"
+                android:endY="51"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFDCE8FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Minimalist inner rounded highlight on top-left tile -->
+    <path
+        android:fillColor="#FF3B66FF"
+        android:pathData="M40,32.5 C40,35.6 42.4,38 45.5,38 C42.4,38 40,40.4 40,43.5 C40,40.4 37.6,38 34.5,38 C37.6,38 40,35.6 40,32.5 Z" />
+
+    <!-- Top-right tile: Sky cyan translucent glass squircle -->
+    <path android:pathData="M62,26 H74 C77.87,26 80.5,28.63 80.5,32.5 V44.5 C80.5,48.37 77.87,51 74,51 H62 C58.13,51 55.5,48.37 55.5,44.5 V32.5 C55.5,28.63 58.13,26 62,26 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="56"
+                android:startY="26"
+                android:endX="80"
+                android:endY="51"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF7EF2FF" />
+                <item android:offset="1.0" android:color="#FF29B8FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Soft specular arc -->
+    <path
+        android:fillColor="#44FFFFFF"
+        android:pathData="M62.5,28.5 H73.5 C76,28.5 78,30.5 78,33 V36 C71.5,34 64.5,34 58,36 V33 C58,30.5 60,28.5 62.5,28.5 Z" />
+
+    <!-- Bottom-left tile: Vibrant coral-mint icon tile -->
+    <path android:pathData="M34,54 H46 C49.87,54 52.5,56.63 52.5,60.5 V72.5 C52.5,76.37 49.87,79 46,79 H34 C30.13,79 27.5,76.37 27.5,72.5 V60.5 C27.5,56.63 30.13,54 34,54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="28"
+                android:startY="54"
+                android:endX="52"
+                android:endY="79"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF5BF5C3" />
+                <item android:offset="1.0" android:color="#FF12C29E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#44FFFFFF"
+        android:pathData="M34.5,56.5 H45.5 C48,56.5 50,58.5 50,61 V64 C43.5,62 36.5,62 30,64 V61 C30,58.5 32,56.5 34.5,56.5 Z" />
+
+    <!-- Bottom-right tile: White glass tile with clean checkmark (verified / locked clean icon) -->
+    <path android:pathData="M62,54 H74 C77.87,54 80.5,56.63 80.5,60.5 V72.5 C80.5,76.37 77.87,79 74,79 H62 C58.13,79 55.5,76.37 55.5,72.5 V60.5 C55.5,56.63 58.13,54 62,54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="56"
+                android:startY="54"
+                android:endX="80"
+                android:endY="79"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFE6EEFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Crisp violet check stroke -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M62.5,66.8 L66.6,70.9 L74.1,62.4"
+        android:strokeWidth="3.2"
+        android:strokeColor="#FF5240F5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Subtle top-right & bottom-left inner accent dots for balance -->
+    <path
+        android:fillColor="#EEFFFFFF"
+        android:pathData="M68,38.5 m-4.8,0 a4.8,4.8 0 1,0 9.6,0 a4.8,4.8 0 1,0 -9.6,0" />
+    <path
+        android:fillColor="#EEFFFFFF"
+        android:pathData="M40,66.5 m-4.2,0 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0" />
+</vector>
