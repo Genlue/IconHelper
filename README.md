@@ -48,6 +48,18 @@
 gradle :app:assembleDebug
 ```
 
+### 发布流程（GitHub Actions 云端打包）
+
+仓库已内置 [release.yml](.github/workflows/release.yml)，无需本地慢速上传 60+ MB APK：
+
+1. 修改 `app/build.gradle.kts` 中的 `versionCode` 与 `versionName` 并提交。
+2. 打 `v*` tag 并推送即可自动云端编译并发布 Release（设为 Latest）：
+   ```bash
+   git tag -a v1.x.y -m "IconHelper v1.x.y"
+   git push origin main v1.x.y
+   ```
+3. 如需为已有 tag 补传 APK，也可在 GitHub → Actions → **Release APK** → **Run workflow** 中填入 tag 手动触发。
+
 ## 致谢
 
 - [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)

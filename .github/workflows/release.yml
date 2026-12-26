@@ -1,0 +1,94 @@
+name: Release APK
+
+# 发版方式：
+# 1. 更新 app/build.gradle.kts 中的 versionCode 与 versionName 并提交到 main
+# 2. 打 tag 并推送：
+#      git tag -a v1.8.1 -m "IconHelper v1.8.1"
+#      git push origin main v1.8.1
+# 3. 本 workflow 会在 GitHub 云端 runner 自动编译 APK 并上传发布至对应 Release，
+#    彻底避免本地代理/宽带上行慢导致 60+ MB APK 上传超时。
+# 4. 也可以在 GitHub Actions 页面通过 workflow_dispatch 手动触发补发指定 tag。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要构建并发布/补传 APK 的 tag（例如 v1.8.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Set up Gradle 9.9.4
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+          cache-read-only: false
+
+      - name: Build debug APK
+        shell: bash
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare versioned APK
+        shell: bash
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          cp "app/build/outputs/apk/debug/app-debug.apk" "IconHelper-${VERSION}.apk"
+          ls -lh "IconHelper-${VERSION}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "IconHelper ${{ steps.meta.outputs.tag }}"
+          files: "IconHelper-${{ steps.meta.outputs.version }}.apk"
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          make_latest: "true"
