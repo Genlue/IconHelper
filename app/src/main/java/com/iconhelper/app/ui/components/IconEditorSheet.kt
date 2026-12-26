@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.iconhelper.app.data.AppIconItem
 import com.iconhelper.app.data.BadgeOverride
+import com.iconhelper.app.data.BuiltinIconEntry
+import com.iconhelper.app.data.BuiltinIconSource
 import com.iconhelper.app.data.CandidateIcon
 import com.iconhelper.app.data.IconSource
 import com.iconhelper.app.data.ImageProcessor
@@ -92,21 +94,26 @@ fun IconEditorSheet(
     item: AppIconItem?,
     initialTab: Int,
     searching: Boolean,
+    builtinSearching: Boolean,
     busy: Boolean,
     searchResults: List<CandidateIcon>,
+    builtinResults: List<BuiltinIconEntry>,
+    builtinTotalCount: Int,
     onDismiss: () -> Unit,
     onToggleLock: () -> Unit,
     onSetBadgeOverride: (BadgeOverride, String) -> Unit,
     onSaveAlias: (String, String) -> Unit,
     onSearch: (keyword: String, region: String) -> Unit,
     onApplyCandidate: (CandidateIcon) -> Unit,
+    onSearchBuiltin: (keyword: String) -> Unit,
+    onApplyBuiltin: (BuiltinIconEntry) -> Unit,
     onApplyLocalTransform: (LocalIconTransform) -> Unit,
     onLocalImageSelected: (Uri, LocalIconTransform) -> Unit,
     onRemoveIcon: () -> Unit,
 ) {
     val show = item != null
     var activeTab by remember(item?.packageName, initialTab) {
-        mutableIntStateOf(initialTab.coerceIn(0, 2))
+        mutableIntStateOf(initialTab.coerceIn(0, 3))
     }
 
     OverlayBottomSheet(
@@ -190,9 +197,9 @@ fun IconEditorSheet(
                 }
             }
 
-            // 3 focused tabs
+            // 4 focused tabs
             TabRowWithContour(
-                tabs = listOf("搜图标", "本机裁切", "更多"),
+                tabs = listOf("搜图标", "内置源", "本机裁切", "更多"),
                 selectedTabIndex = activeTab,
                 onTabSelected = { activeTab = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -207,13 +214,22 @@ fun IconEditorSheet(
                     onApplyCandidate = onApplyCandidate,
                 )
 
-                1 -> LocalCropTabContent(
+                1 -> BuiltinSourceTabContent(
+                    item = item,
+                    searching = builtinSearching,
+                    results = builtinResults,
+                    totalCount = builtinTotalCount,
+                    onSearch = onSearchBuiltin,
+                    onApply = onApplyBuiltin,
+                )
+
+                2 -> LocalCropTabContent(
                     item = item,
                     onApplyLocalTransform = onApplyLocalTransform,
                     onLocalImageSelected = onLocalImageSelected,
                 )
 
-                2 -> MoreTabContent(
+                3 -> MoreTabContent(
                     item = item,
                     onSetBadgeOverride = onSetBadgeOverride,
                     onSaveAlias = onSaveAlias,
@@ -790,8 +806,163 @@ private fun CandidateRow(
     }
 }
 
+@Composable
+private fun BuiltinSourceTabContent(
+    item: AppIconItem,
+    searching: Boolean,
+    results: List<BuiltinIconEntry>,
+    totalCount: Int,
+    onSearch: (String) -> Unit,
+    onApply: (BuiltinIconEntry) -> Unit,
+) {
+    var keyword by remember(item.packageName) { mutableStateOf("") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TextField(
+                value = keyword,
+                onValueChange = {
+                    keyword = it
+                    onSearch(it)
+                },
+                label = "搜内置源（${if (totalCount > 0) "$totalCount 图标" else "包名 / 名称"}）",
+                useLabelAsPlaceholder = true,
+                singleLine = true,
+                insideMargin = DpSize(14.dp, 11.dp),
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { onSearch(keyword) },
+                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                SymbolIcon(
+                    symbol = MiuixIcons.Symbol.Search,
+                    contentDescription = "搜索",
+                    modifier = Modifier.size(16.dp),
+                    tint = MiuixTheme.colorScheme.onPrimary,
+                )
+            }
+        }
+
+        if (searching) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                InfiniteProgressIndicator(modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("正在检索内置主题源...", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        } else if (results.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    results.forEachIndexed { idx, entry ->
+                        if (idx > 0) HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
+                        BuiltinIconRow(entry = entry, onSelect = { onApply(entry) })
+                    }
+                }
+            }
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "内置主题源共收录 $totalCount 个图标（含浅/深色双模）。输入关键词（如「拨号」「微信」「com.android」）即可查找并一键替换。",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuiltinIconRow(
+    entry: BuiltinIconEntry,
+    onSelect: () -> Unit,
+) {
+    val context = LocalContext.current
+    var lightBmp by remember(entry.lightBlobId) { mutableStateOf<ImageBitmap?>(null) }
+    var darkBmp by remember(entry.darkBlobId) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(entry.lightBlobId, entry.darkBlobId) {
+        lightBmp = BuiltinIconSource.loadPreviewBitmap(context, entry.lightBlobId, 128)?.asImageBitmap()
+        darkBmp = entry.darkBlobId?.let {
+            BuiltinIconSource.loadPreviewBitmap(context, it, 128)?.asImageBitmap()
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFFECEEF2)),
+            contentAlignment = Alignment.Center,
+        ) {
+            lightBmp?.let {
+                Image(bitmap = it, contentDescription = "浅色", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+        }
+        if (entry.hasDark) {
+            Spacer(Modifier.width(5.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1A1A1E)),
+                contentAlignment = Alignment.Center,
+            ) {
+                darkBmp?.let {
+                    Image(bitmap = it, contentDescription = "深色", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.key,
+                fontSize = 11.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (entry.isExactMatch) {
+                StatusTag("精准匹配", AppPalette.Success)
+            }
+            if (entry.hasDark) {
+                StatusTag("浅/深色", MiuixTheme.colorScheme.primary)
+            } else {
+                StatusTag("内置源", MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        }
+    }
+}
+
 private fun statusSourceLabel(item: AppIconItem): String = when (item.meta.source) {
     IconSource.DYNAMIC -> item.meta.matchedTrackName.ifBlank { "特殊系统图标" }
+    IconSource.BUILTIN -> "内置主题源 · ${item.meta.matchedCountry}"
     IconSource.ITUNES -> "App Store · ${item.meta.matchedCountry}"
     IconSource.LOCAL_IMAGE -> "本地图片"
     IconSource.APP_STYLED -> "本机裁切 · ${item.meta.localTransform.fillMode.label}"

@@ -172,6 +172,7 @@ object MtzManager {
         outputUri: Uri,
         metadata: ThemeMetadata,
         iconEntries: Map<String, File>,
+        darkIconEntries: Map<String, File> = emptyMap(),
         packageAliases: Map<String, List<String>>,
         dynamicConfig: DynamicIconConfig = DynamicIconConfig(),
         exportIconSize: Int = 312,
@@ -220,23 +221,73 @@ object MtzManager {
                     )
 
                     val writtenNames = hashSetOf<String>()
-                    // Write special system icons first or alongside static fallbacks
+                    val lightBytesByPkg = HashMap<String, ByteArray>(preparedPngs.size)
+                    // Write static icons + automatic default aliases (e.g. Dialer -> incallui/phone/telecom)
                     for ((pkg, pngBytes) in preparedPngs) {
                         if (pngBytes.isEmpty()) continue
+                        lightBytesByPkg[pkg] = pngBytes
                         val primaryName = "res/drawable-xxhdpi/$pkg.png"
                         if (writtenNames.add(primaryName)) {
                             izip.addBytes(primaryName, pngBytes, compress = false)
                             writtenIconCount++
                         }
-                        val aliases = packageAliases[pkg].orEmpty()
+                        val aliases = (packageAliases[pkg].orEmpty() + SystemAppAliases.defaultExportAliases[pkg].orEmpty())
+                            .map { it.trim().removeSuffix(".png") }
+                            .filter { it.isNotEmpty() && validPkgRegex.matches(it) }
+                            .distinct()
                         for (aliasPkg in aliases) {
-                            val cleaned = aliasPkg.trim().removeSuffix(".png")
-                            if (cleaned.isNotEmpty() && validPkgRegex.matches(cleaned)) {
-                                val aliasEntry = "res/drawable-xxhdpi/$cleaned.png"
-                                if (writtenNames.add(aliasEntry)) {
-                                    izip.addBytes(aliasEntry, pngBytes, compress = false)
-                                    aliasEntryCount++
+                            val aliasEntry = "res/drawable-xxhdpi/$aliasPkg.png"
+                            if (writtenNames.add(aliasEntry)) {
+                                izip.addBytes(aliasEntry, pngBytes, compress = false)
+                                aliasEntryCount++
+                            }
+                        }
+                    }
+
+                    // Write dual-mode fancy_icons/<pkg>/{1.png, 2.png, manifest.xml} for icons
+                    // replaced from the built-in reference source (unless overridden by DynamicIconKind)
+                    val dynamicPkgs = DynamicIconKind.entries
+                        .filter { DynamicIconEngine.isKindEnabled(it, dynamicConfig) }
+                        .flatMap { listOf(it.primaryPackage) + it.aliasPackages }
+                        .toSet()
+
+                    val validDarkEntries = darkIconEntries
+                        .filter { (pkg, file) ->
+                            validPkgRegex.matches(pkg) &&
+                                !dynamicPkgs.contains(pkg) &&
+                                lightBytesByPkg.containsKey(pkg) &&
+                                file.exists() &&
+                                file.length() > 0L
+                        }
+                    if (validDarkEntries.isNotEmpty()) {
+                        val darkPrepared = coroutineScope {
+                            validDarkEntries.entries.map { (pkg, file) ->
+                                async(Dispatchers.Default) {
+                                    sem.withPermit { pkg to ImageProcessor.resizePngForExport(file, targetSize) }
                                 }
+                            }.awaitAll()
+                        }
+                        val dualManifest = """<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<Icon version="1" frameRate="0" width="$targetSize" height="$targetSize" screenWidth="1080">
+    <Image x="0" y="0" w="$targetSize" h="$targetSize" src="1.png" visibility="#__darkmode==0"/>
+    <Image x="0" y="0" w="$targetSize" h="$targetSize" src="2.png" visibility="#__darkmode==1"/>
+</Icon>
+""".toByteArray(Charsets.UTF_8)
+                        for ((pkg, darkBytes) in darkPrepared) {
+                            val lightBytes = lightBytesByPkg[pkg] ?: continue
+                            if (darkBytes.isEmpty()) continue
+                            izip.addDirectory("fancy_icons/$pkg")
+                            val mName = "fancy_icons/$pkg/manifest.xml"
+                            if (writtenNames.add(mName)) {
+                                izip.addBytes(mName, dualManifest, compress = true)
+                            }
+                            val lName = "fancy_icons/$pkg/1.png"
+                            if (writtenNames.add(lName)) {
+                                izip.addBytes(lName, lightBytes, compress = false)
+                            }
+                            val dName = "fancy_icons/$pkg/2.png"
+                            if (writtenNames.add(dName)) {
+                                izip.addBytes(dName, darkBytes, compress = false)
                             }
                         }
                     }

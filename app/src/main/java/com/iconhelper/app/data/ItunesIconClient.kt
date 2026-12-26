@@ -14,6 +14,11 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
@@ -24,23 +29,43 @@ import kotlin.math.min
  * as https://icon.yukonga.top/ (HQ-ICON):
  * - Platform: iOS (entity=software, kind=="software")
  * - Region: STRICTLY CN-first (with retry on 403/429 & CN storefront path fallback so it never silently drops to HK!)
+ * - Proxy: Bypasses system HTTP/SOCKS proxy by default ([bypassSystemProxy] = true) so proxy rules
+ *   cannot cause 403/timeout/region-hijack on `itunes.apple.com` and `mzstatic.com`.
  * - Ranking: Parenthesis-aware exact text scoring + local perceptual visual icon similarity (`IconSimilarity`)
  * - Output: 1024px official rounded PNG (`1024x1024ia-100.png`)
  */
 class ItunesIconClient {
 
-    private val client = OkHttpClient.Builder()
-        .dispatcher(
-            Dispatcher().apply {
-                maxRequests = 32
-                maxRequestsPerHost = 14
-            },
-        )
-        .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
+    @Volatile
+    var bypassSystemProxy: Boolean = true
+
+    private val sharedDispatcher = Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 14
+    }
+    private val sharedPool = ConnectionPool(16, 2, TimeUnit.MINUTES)
+
+    /** Forces direct TCP/TLS connection, completely ignoring Android system HTTP/SOCKS proxies. */
+    private val directClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(sharedDispatcher)
+        .connectionPool(sharedPool)
+        .proxy(Proxy.NO_PROXY)
+        .proxySelector(DirectProxySelector)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(16, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+
+    /** Standard OkHttp client following system proxy settings (used only when user disables bypass). */
+    private val systemClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(sharedDispatcher)
+        .connectionPool(sharedPool)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(16, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private fun activeClient(): OkHttpClient = if (bypassSystemProxy) directClient else systemClient
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -351,7 +376,7 @@ class ItunesIconClient {
             .header("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15")
             .build()
         return runCatching {
-            client.newCall(req).execute().use { resp ->
+            activeClient().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) null else resp.body?.bytes()
             }
         }.getOrNull()
@@ -366,7 +391,7 @@ class ItunesIconClient {
             .header("Accept-Language", if (c == "cn") "zh-CN,zh;q=0.9" else "en-US,en;q=0.9")
             .build()
         return runCatching {
-            client.newCall(req).execute().use { resp ->
+            activeClient().newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val body = resp.body?.string().orEmpty()
                 val parsed = json.decodeFromString<ItunesResponse>(body)
@@ -408,6 +433,8 @@ class ItunesIconClient {
             else -> "en-US,en;q=0.9"
         }
 
+        var lastException: Exception? = null
+        var anySuccess = false
         for ((idx, url) in endpoints.withIndex()) {
             val req = Request.Builder()
                 .url(url)
@@ -416,19 +443,25 @@ class ItunesIconClient {
                 .header("Accept-Language", acceptLang)
                 .build()
 
-            val res = runCatching {
-                client.newCall(req).execute().use { resp ->
+            val res = try {
+                activeClient().newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
+                        anySuccess = true
                         val body = resp.body?.string().orEmpty()
                         val parsed = json.decodeFromString<ItunesResponse>(body)
                         parsed.results.filter { it.artworkUrl512 != null && it.kind == "software" }
                     } else if (resp.code == 403 || resp.code == 429) {
+                        lastException = IOException("HTTP ${resp.code}")
                         null // trigger retry on alternate endpoint
                     } else {
+                        lastException = IOException("HTTP ${resp.code}")
                         emptyList()
                     }
                 }
-            }.getOrNull()
+            } catch (e: Exception) {
+                lastException = e
+                null
+            }
 
             if (res != null && (res.isNotEmpty() || idx == endpoints.lastIndex)) {
                 return res
@@ -436,6 +469,9 @@ class ItunesIconClient {
             if (idx < endpoints.lastIndex) {
                 delay(280L)
             }
+        }
+        if (!anySuccess && lastException != null) {
+            throw lastException
         }
         return emptyList()
     }
@@ -448,6 +484,40 @@ class ItunesIconClient {
     )
 
     companion object {
+        /** Always bypasses system HTTP/SOCKS proxies. */
+        val DirectProxySelector: ProxySelector = object : ProxySelector() {
+            override fun select(uri: URI?): List<Proxy> = listOf(Proxy.NO_PROXY)
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {}
+        }
+
+        /**
+         * Creates a Coil-compatible OkHttpClient that bypasses the system proxy specifically for
+         * Apple (`apple.com` / `mzstatic.com`) icon hosts when [shouldBypass] returns true.
+         */
+        fun createCoilClient(shouldBypass: () -> Boolean): OkHttpClient {
+            val defaultSelector = ProxySelector.getDefault()
+            return OkHttpClient.Builder()
+                .proxySelector(
+                    object : ProxySelector() {
+                        override fun select(uri: URI?): List<Proxy> {
+                            val host = uri?.host?.lowercase().orEmpty()
+                            val isAppleHost = host.endsWith("mzstatic.com") || host.endsWith("apple.com")
+                            if (shouldBypass() && isAppleHost) {
+                                return listOf(Proxy.NO_PROXY)
+                            }
+                            return defaultSelector?.select(uri) ?: listOf(Proxy.NO_PROXY)
+                        }
+
+                        override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+                            defaultSelector?.connectFailed(uri, sa, ioe)
+                        }
+                    },
+                )
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(16, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
         private val suffixPenaltyWords = listOf(
             "云盘", "网盘", "极速版", "精简版", "企业版", "专业版", "商户版", "商家版",
             "车主版", "司机端", "平板版", "pad", "hd", "lite", "pro", "mini", "plus",

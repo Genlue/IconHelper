@@ -31,7 +31,7 @@ object IconSimilarity {
 
     fun extractFromInstalledApp(context: Context, packageName: String): IconSignature? {
         if (packageName.isBlank()) return null
-        val drawable: Drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+        val drawable: Drawable = InstalledAppsScanner.loadLauncherDrawable(context, packageName)
             ?: return null
         val bmp = runCatching { drawable.toBitmap(width = 64, height = 64) }.getOrNull() ?: return null
         return try {

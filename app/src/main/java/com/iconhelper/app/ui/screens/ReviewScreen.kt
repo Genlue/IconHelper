@@ -54,6 +54,7 @@ fun ReviewScreen(
     scrollBehavior: ScrollBehavior,
     onOpenEditor: (String, Int) -> Unit,
     onApplyCandidate: (String, CandidateIcon) -> Unit,
+    onBatchFillBuiltin: () -> Unit,
     onBatchStyleMissing: () -> Unit,
     onSetBadgeOverride: (String, BadgeOverride) -> Unit,
     onDetectBadges: () -> Unit,
@@ -86,37 +87,51 @@ fun ReviewScreen(
             if (state.missingCount > 0) {
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column {
                                 Text(
                                     text = "还有 ${state.missingCount} 个应用未配置图标",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "可批量使用本机原图智能铺满并裁切 iOS 圆角",
+                                    text = "可从内置主题源匹配（含浅/深色），或使用本机原图裁切",
                                     fontSize = 12.sp,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Button(
-                                onClick = onBatchStyleMissing,
-                                enabled = !state.batch.running,
-                                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                                colors = ButtonDefaults.buttonColorsPrimary(),
-                            ) {
-                                Text(
-                                    text = "批量裁切",
-                                    fontSize = 12.sp,
-                                    color = MiuixTheme.colorScheme.onPrimary,
-                                    maxLines = 1,
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onBatchFillBuiltin,
+                                    enabled = !state.batch.running,
+                                    modifier = Modifier.weight(1f),
+                                    insideMargin = PaddingValues(vertical = 9.dp),
+                                    colors = ButtonDefaults.buttonColorsPrimary(),
+                                ) {
+                                    Text(
+                                        text = "内置源补齐",
+                                        fontSize = 12.sp,
+                                        color = MiuixTheme.colorScheme.onPrimary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                Button(
+                                    onClick = onBatchStyleMissing,
+                                    enabled = !state.batch.running,
+                                    modifier = Modifier.weight(1f),
+                                    insideMargin = PaddingValues(vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        text = "批量裁切原图",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }
@@ -127,7 +142,8 @@ fun ReviewScreen(
                 PendingItemCard(
                     item = item,
                     onOpenSearch = { onOpenEditor(item.packageName, 0) },
-                    onOpenCrop = { onOpenEditor(item.packageName, 1) },
+                    onOpenBuiltin = { onOpenEditor(item.packageName, 1) },
+                    onOpenCrop = { onOpenEditor(item.packageName, 2) },
                     onApplyCandidate = { cand -> onApplyCandidate(item.packageName, cand) },
                 )
             }
@@ -175,7 +191,8 @@ fun ReviewScreen(
                 BadgeItemCard(
                     item = item,
                     onOpenSearch = { onOpenEditor(item.packageName, 0) },
-                    onOpenCrop = { onOpenEditor(item.packageName, 1) },
+                    onOpenBuiltin = { onOpenEditor(item.packageName, 1) },
+                    onOpenCrop = { onOpenEditor(item.packageName, 2) },
                     onMarkClean = { onSetBadgeOverride(item.packageName, BadgeOverride.MANUAL_CLEAN) },
                 )
             }
@@ -196,6 +213,7 @@ fun ReviewScreen(
 private fun PendingItemCard(
     item: AppIconItem,
     onOpenSearch: () -> Unit,
+    onOpenBuiltin: () -> Unit,
     onOpenCrop: () -> Unit,
     onApplyCandidate: (CandidateIcon) -> Unit,
 ) {
@@ -285,17 +303,28 @@ private fun PendingItemCard(
                 ) {
                     Text("搜图标", fontSize = 12.sp, maxLines = 1)
                 }
+                Button(
+                    onClick = onOpenBuiltin,
+                    modifier = Modifier.weight(1f),
+                    insideMargin = PaddingValues(vertical = 9.dp),
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(
+                        text = "内置源",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
+                }
                 if (item.isInstalled) {
                     Button(
                         onClick = onOpenCrop,
                         modifier = Modifier.weight(1f),
                         insideMargin = PaddingValues(vertical = 9.dp),
-                        colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
                         Text(
                             text = "裁切原图",
                             fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onPrimary,
                             maxLines = 1,
                         )
                     }
@@ -309,6 +338,7 @@ private fun PendingItemCard(
 private fun BadgeItemCard(
     item: AppIconItem,
     onOpenSearch: () -> Unit,
+    onOpenBuiltin: () -> Unit,
     onOpenCrop: () -> Unit,
     onMarkClean: () -> Unit,
 ) {
@@ -346,26 +376,32 @@ private fun BadgeItemCard(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TextButton(
                     text = "标记干净",
                     onClick = onMarkClean,
-                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = "内置源",
+                    onClick = onOpenBuiltin,
+                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
                 TextButton(
                     text = "换图标",
                     onClick = onOpenSearch,
-                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
                 )
                 if (item.isInstalled) {
                     TextButton(
-                        text = "裁切原图",
+                        text = "裁切",
                         onClick = onOpenCrop,
-                        insideMargin = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        insideMargin = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         modifier = Modifier.weight(1f),
                     )
                 }

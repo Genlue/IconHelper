@@ -45,6 +45,7 @@ import com.iconhelper.app.ui.components.DynamicIconsSheet
 import com.iconhelper.app.ui.components.IconEditorSheet
 import com.iconhelper.app.ui.components.NavIcons
 import com.iconhelper.app.ui.components.SymbolIcon
+import com.iconhelper.app.ui.components.UpdateDialog
 import com.iconhelper.app.ui.screens.AppsScreen
 import com.iconhelper.app.ui.screens.ReviewScreen
 import com.iconhelper.app.ui.screens.ThemeScreen
@@ -204,6 +205,7 @@ fun MainScreen(
                         scrollBehavior = scrollBehaviorReview,
                         onOpenEditor = { pkg, tab -> viewModel.openEditor(pkg, tab) },
                         onApplyCandidate = { pkg, cand -> viewModel.applyCandidate(pkg, cand) },
+                        onBatchFillBuiltin = { viewModel.batchFillMissingFromBuiltin() },
                         onBatchStyleMissing = { viewModel.batchFallbackStyleMissingApps() },
                         onSetBadgeOverride = { pkg, ov -> viewModel.setBadgeOverride(pkg, ov) },
                         onDetectBadges = { viewModel.scanAllBadgesLocally() },
@@ -219,6 +221,8 @@ fun MainScreen(
                         onUpdateConfig = { viewModel.updateConfig(it) },
                         onSetThemeMode = { viewModel.setThemeMode(it) },
                         onOpenDynamicStudio = { showDynamicSheet = true },
+                        onBatchFillBuiltin = { viewModel.batchFillMissingFromBuiltin() },
+                        onCheckUpdate = { viewModel.checkForUpdates(manual = true) },
                     )
                 }
             }
@@ -332,14 +336,19 @@ fun MainScreen(
             item = editorItem,
             initialTab = state.editorInitialTab,
             searching = state.editorSearching,
+            builtinSearching = state.editorBuiltinSearching,
             busy = state.editorBusy,
             searchResults = state.editorSearchResults,
+            builtinResults = state.editorBuiltinResults,
+            builtinTotalCount = state.builtinTotalCount,
             onDismiss = { viewModel.closeEditor() },
             onToggleLock = { editorItem?.let { viewModel.toggleLock(it.packageName) } },
             onSetBadgeOverride = { ov, note -> editorItem?.let { viewModel.setBadgeOverride(it.packageName, ov, note) } },
             onSaveAlias = { alias, pkgAliases -> editorItem?.let { viewModel.saveCustomAlias(it.packageName, alias, pkgAliases) } },
             onSearch = { kw, region -> editorItem?.let { viewModel.searchCandidatesForEditor(it.packageName, kw, region) } },
             onApplyCandidate = { cand -> editorItem?.let { viewModel.applyCandidate(it.packageName, cand) } },
+            onSearchBuiltin = { kw -> editorItem?.let { viewModel.searchBuiltinForEditor(it.packageName, kw) } },
+            onApplyBuiltin = { entry -> editorItem?.let { viewModel.applyBuiltinIcon(it.packageName, entry) } },
             onApplyLocalTransform = { tf -> editorItem?.let { viewModel.generateFromInstalledAppIcon(it.packageName, tf) } },
             onLocalImageSelected = { uri, tf -> editorItem?.let { viewModel.replaceWithLocalImage(it.packageName, uri, tf) } },
             onRemoveIcon = { editorItem?.let { viewModel.removeIcon(it.packageName) } },
@@ -350,6 +359,22 @@ fun MainScreen(
             initialConfig = state.config.dynamicConfig,
             onDismiss = { showDynamicSheet = false },
             onSave = { cfg -> viewModel.saveDynamicConfig(cfg) },
+        )
+
+        UpdateDialog(
+            show = state.showUpdateDialog,
+            release = state.availableRelease,
+            downloading = state.updateDownloading,
+            progress = state.updateDownloadProgress,
+            downloadedBytes = state.updateDownloadedBytes,
+            totalBytes = state.updateTotalBytes,
+            hasDownloadedFile = state.updateDownloadedFile != null,
+            errorText = state.updateError,
+            onDismiss = { viewModel.dismissUpdateDialog() },
+            onStartDownload = { viewModel.startUpdateDownload() },
+            onCancelDownload = { viewModel.cancelUpdateDownload() },
+            onInstallNow = { viewModel.installDownloadedUpdate() },
+            onOpenBrowser = { viewModel.openReleaseInBrowser() },
         )
     }
 }

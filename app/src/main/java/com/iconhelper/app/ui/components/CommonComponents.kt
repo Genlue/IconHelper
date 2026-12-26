@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.iconhelper.app.data.InstalledAppsScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
@@ -87,7 +88,8 @@ fun InstalledAppIcon(
         if (bitmap == null) {
             val loaded = withContext(Dispatchers.IO) {
                 runCatching {
-                    val d: Drawable = context.packageManager.getApplicationIcon(packageName)
+                    val d: Drawable = InstalledAppsScanner.loadLauncherDrawable(context, packageName)
+                        ?: return@runCatching null
                     d.toBitmap(width = 144, height = 144).asImageBitmap()
                 }.getOrNull()
             }

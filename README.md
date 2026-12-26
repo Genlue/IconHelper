@@ -7,6 +7,17 @@
 - **多线程并行处理**
   - 批量抓取 App Store 图标支持 **2–10 线程并行**（默认 6 线程，可在「主题」页调节）+ OkHttp 连接池加速。
   - 本机圆角裁切生成、离线角标像素检测、MTZ 导出图片缩放均多线程并行执行，工作区 JSON 批量合并写入。
+- **内置主题源替换（2,114 图标）**
+  - 直接内嵌参考主题源（去重 WebP 压缩打包，仅 ~28 MB），其中 **1,541 项保留浅/深色双模（`1.png` / `2.png`）**。
+  - 在编辑器新增 **「内置源」** 页签，支持按包名、活动名、中文名检索与浅/深色双预览一键替换；在「处理」与「主题」页支持一键从内置源补齐缺失图标。
+  - 导出 MTZ 时自动为带深色版本的内置源图标写入双模 `fancy_icons/<pkg>/{1.png, 2.png, manifest.xml}`。
+- **HyperOS 拨号与通讯录拆分适配**
+  - 针对 HyperOS / MIUI 拨号与通讯录共用 `com.android.contacts` 的问题，自动将 **拨号（`com.android.contacts.activities.TwelveKeyDialer`）** 拆分为独立条目管理、独立加载真实活动图标。
+  - 导出 MTZ 时自动补齐 `res/drawable-xxhdpi/com.android.contacts.activities.TwelveKeyDialer.png`、`com.android.incallui.png`、`com.android.phone.png`、`com.android.server.telecom.png` 以及双模 `fancy_icons/com.android.contacts.activities.TwelveKeyDialer/`。
+- **图标搜索排除系统代理**
+  - 默认开启 **「直连搜索图标（排除系统代理）」**：对 `ItunesIconClient` 与 Coil 缩略图加载均强制绕过系统 HTTP/SOCKS 代理（`Proxy.NO_PROXY` + 自定义 `ProxySelector`），避免代理导致的 403 / 超时 / 地区偏移问题。
+- **应用内更新系统（GitHub Releases）**
+  - 支持启动静默检查新版本与「主题 → 关于与更新」手动检查，直接拉取 `Genlue/IconHelper` Releases 最新 APK，带下载进度条、取消与 `FileProvider` 一键安装（可走系统代理）。
 - **清晰的三页签工作流**
   - **应用**：启动直达应用列表，顶部简洁进度卡 + 5 项筛选（全部 / 待处理 / 已完成 / 角标 / 已锁定）+ 分组列表卡片。
   - **处理**：集中处理「待确认」与「疑似角标」，一键跳转搜索替换或本机裁切。

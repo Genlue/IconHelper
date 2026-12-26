@@ -7,10 +7,13 @@ import androidx.lifecycle.viewModelScope
 import com.iconhelper.app.IconHelperApp
 import com.iconhelper.app.data.AppConfig
 import com.iconhelper.app.data.AppIconItem
+import com.iconhelper.app.data.AppUpdater
 import com.iconhelper.app.data.BadgeAnalysis
 import com.iconhelper.app.data.BadgeDetector
 import com.iconhelper.app.data.BadgeOverride
 import com.iconhelper.app.data.BatchProgress
+import com.iconhelper.app.data.BuiltinIconEntry
+import com.iconhelper.app.data.BuiltinIconSource
 import com.iconhelper.app.data.CandidateIcon
 import com.iconhelper.app.data.DynamicIconConfig
 import com.iconhelper.app.data.DynamicIconEngine
@@ -22,10 +25,12 @@ import com.iconhelper.app.data.InstalledAppsScanner
 import com.iconhelper.app.data.ItunesIconClient
 import com.iconhelper.app.data.LocalIconTransform
 import com.iconhelper.app.data.MtzManager
+import com.iconhelper.app.data.ReleaseInfo
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
 import com.iconhelper.app.data.ThemeModeOption
 import com.iconhelper.app.data.WorkspaceStore
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +72,19 @@ data class MainUiState(
     val editorInitialTab: Int = 0,
     val editorSearching: Boolean = false,
     val editorSearchResults: List<CandidateIcon> = emptyList(),
+    val editorBuiltinSearching: Boolean = false,
+    val editorBuiltinResults: List<BuiltinIconEntry> = emptyList(),
+    val builtinTotalCount: Int = 0,
     val editorBusy: Boolean = false,
+    val updateChecking: Boolean = false,
+    val availableRelease: ReleaseInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateDownloadProgress: Float = 0f,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = 0L,
+    val updateDownloadedFile: File? = null,
+    val updateError: String? = null,
 ) {
     val totalCount: Int get() = items.size
     val withIconCount: Int get() = items.count { it.hasIcon }
@@ -88,6 +105,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
 
     private var installedCache: List<InstalledAppInfo> = emptyList()
     private var batchJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -98,9 +116,19 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
     init {
         viewModelScope.launch {
             val store = repo.loadStore()
-            _uiState.update { it.copy(config = store.config) }
+            syncProxyPreference(store.config.bypassProxyForSearch)
+            val builtinCount = runCatching { BuiltinIconSource.totalCount(app) }.getOrDefault(0)
+            _uiState.update { it.copy(config = store.config, builtinTotalCount = builtinCount) }
             scanInstalledApps(silent = true)
+            if (store.config.autoCheckUpdate) {
+                checkForUpdates(manual = false)
+            }
         }
+    }
+
+    private fun syncProxyPreference(bypass: Boolean) {
+        itunes.bypassSystemProxy = bypass
+        app.bypassProxyForSearch = bypass
     }
 
     private fun emitMessage(msg: String) {
@@ -252,7 +280,13 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 editorInitialTab = initialTab,
                 editorSearchResults = item?.meta?.suggestions.orEmpty(),
                 editorSearching = false,
+                editorBuiltinResults = emptyList(),
+                editorBuiltinSearching = false,
             )
+        }
+        // Preload built-in matches (exact match first) so switching to "内置源" is instant
+        if (item != null) {
+            searchBuiltinForEditor(packageName, "")
         }
     }
 
@@ -263,9 +297,285 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 editorInitialTab = 0,
                 editorSearchResults = emptyList(),
                 editorSearching = false,
+                editorBuiltinResults = emptyList(),
+                editorBuiltinSearching = false,
                 editorBusy = false,
             )
         }
+    }
+
+    fun searchBuiltinForEditor(packageName: String, query: String) {
+        val item = _uiState.value.items.find { it.packageName == packageName }
+        viewModelScope.launch {
+            _uiState.update { it.copy(editorBuiltinSearching = true) }
+            val labels = installedCache.associate { it.packageName to it.label }
+            val results = BuiltinIconSource.search(
+                context = app,
+                query = query,
+                preferredKey = packageName,
+                installedLabels = labels,
+                limit = if (query.isBlank()) 24 else 40,
+            ).let { list ->
+                // Also surface results matching the app's Chinese name when query is blank
+                if (query.isBlank() && list.none { it.isExactMatch } && item != null) {
+                    BuiltinIconSource.search(
+                        context = app,
+                        query = item.appName,
+                        preferredKey = packageName,
+                        installedLabels = labels,
+                        limit = 24,
+                    )
+                } else {
+                    list
+                }
+            }
+            if (_uiState.value.editorPackage == packageName) {
+                _uiState.update {
+                    it.copy(
+                        editorBuiltinSearching = false,
+                        editorBuiltinResults = results,
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyBuiltinIcon(packageName: String, entry: BuiltinIconEntry, lockAfter: Boolean = false) {
+        val item = _uiState.value.items.find { it.packageName == packageName } ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(editorBusy = true) }
+            try {
+                val lightBytes = BuiltinIconSource.loadLightPngBytes(app, entry)
+                    ?: throw IllegalStateException("读取内置浅色图标失败")
+                val darkBytes = BuiltinIconSource.loadDarkPngBytes(app, entry)
+                val analysis = repo.saveBuiltinIcon(
+                    packageName = packageName,
+                    lightPngBytes = lightBytes,
+                    darkPngBytes = darkBytes,
+                    sensitivity = _uiState.value.config.badgeSensitivity,
+                )
+                val updated = repo.updateStore { st ->
+                    val prev = st.records[packageName] ?: item.meta
+                    st.copy(
+                        records = st.records + (
+                            packageName to prev.copy(
+                                source = IconSource.BUILTIN,
+                                locked = if (lockAfter) true else prev.locked,
+                                matchedTrackId = null,
+                                matchedTrackName = entry.key,
+                                matchedArtist = "内置主题源",
+                                matchedCountry = if (darkBytes != null) "双色" else "内置",
+                                matchScore = 100,
+                                isDisputed = false,
+                                disputeReason = "",
+                                hasDarkVariant = darkBytes != null,
+                                badgeAnalysis = analysis,
+                                iconUpdatedAt = System.currentTimeMillis(),
+                            )
+                            ),
+                    )
+                }
+                refreshFromStore(updated)
+                emitMessage(
+                    if (darkBytes != null) "已从内置源替换「${item.appName}」（含浅/深色）"
+                    else "已从内置源替换「${item.appName}」",
+                )
+            } catch (e: Exception) {
+                emitMessage("内置源替换失败：${e.message ?: "未知错误"}")
+            } finally {
+                _uiState.update { it.copy(editorBusy = false) }
+            }
+        }
+    }
+
+    fun batchFillMissingFromBuiltin() {
+        if (_uiState.value.batch.running) {
+            emitMessage("已有任务正在运行")
+            return
+        }
+        batchJob = viewModelScope.launch {
+            val targets = _uiState.value.items.filter { !it.hasIcon && !it.meta.locked }
+            if (targets.isEmpty()) {
+                emitMessage("没有待补齐的图标")
+                return@launch
+            }
+            val sens = _uiState.value.config.badgeSensitivity
+            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+            val sem = Semaphore(workers)
+            val pendingMutex = Mutex()
+            val pendingUpdates = linkedMapOf<String, (IconMetaRecord?) -> IconMetaRecord>()
+            val doneCount = AtomicInteger(0)
+            val matchedCount = AtomicInteger(0)
+
+            _uiState.update {
+                it.copy(
+                    batch = BatchProgress(
+                        running = true,
+                        taskLabel = "从内置源补齐匹配图标",
+                        total = targets.size,
+                        workers = workers,
+                    ),
+                )
+            }
+            try {
+                coroutineScope {
+                    targets.map { item ->
+                        async(Dispatchers.IO) {
+                            sem.withPermit {
+                                val exact = BuiltinIconSource.findExact(app, item.packageName, item.appName)
+                                if (exact != null) {
+                                    val light = BuiltinIconSource.loadLightPngBytes(app, exact)
+                                    if (light != null) {
+                                        val dark = BuiltinIconSource.loadDarkPngBytes(app, exact)
+                                        val analysis = repo.saveBuiltinIcon(item.packageName, light, dark, sens)
+                                        val now = System.currentTimeMillis()
+                                        pendingMutex.withLock {
+                                            pendingUpdates[item.packageName] = { prev ->
+                                                (prev ?: item.meta).copy(
+                                                    source = IconSource.BUILTIN,
+                                                    matchedTrackId = null,
+                                                    matchedTrackName = exact.key,
+                                                    matchedArtist = "内置主题源",
+                                                    matchedCountry = if (dark != null) "双色" else "内置",
+                                                    matchScore = 100,
+                                                    isDisputed = false,
+                                                    disputeReason = "",
+                                                    hasDarkVariant = dark != null,
+                                                    badgeAnalysis = analysis,
+                                                    iconUpdatedAt = now,
+                                                )
+                                            }
+                                        }
+                                        matchedCount.incrementAndGet()
+                                    }
+                                }
+                                val done = doneCount.incrementAndGet()
+                                _uiState.update {
+                                    it.copy(
+                                        batch = it.batch.copy(
+                                            current = done,
+                                            currentAppName = item.appName,
+                                            succeeded = matchedCount.get(),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } finally {
+                val batch = pendingMutex.withLock { LinkedHashMap(pendingUpdates) }
+                if (batch.isNotEmpty()) {
+                    repo.batchUpdateRecords(batch)
+                }
+                refreshFromStore()
+                _uiState.update { it.copy(batch = BatchProgress(running = false)) }
+                emitMessage("内置源补齐完成：命中 ${matchedCount.get()} / ${targets.size}")
+            }
+        }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (_uiState.value.updateChecking) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(updateChecking = true, updateError = null) }
+            val result = AppUpdater.checkLatestRelease()
+            result.onSuccess { rel ->
+                _uiState.update {
+                    it.copy(
+                        updateChecking = false,
+                        availableRelease = rel,
+                        showUpdateDialog = manual || rel.isNewer,
+                        updateDownloadedFile = null,
+                        updateDownloadProgress = 0f,
+                        updateDownloadedBytes = 0L,
+                        updateTotalBytes = rel.apkSizeBytes,
+                        updateError = null,
+                    )
+                }
+                if (manual && !rel.isNewer) {
+                    emitMessage("当前已是最新版本 v${com.iconhelper.app.BuildConfig.VERSION_NAME}")
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(updateChecking = false) }
+                if (manual) {
+                    emitMessage("检查更新失败：${err.message ?: "请检查网络或代理"}")
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun startUpdateDownload() {
+        val rel = _uiState.value.availableRelease ?: return
+        if (_uiState.value.updateDownloading) return
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateDownloading = true,
+                    updateDownloadProgress = 0f,
+                    updateDownloadedBytes = 0L,
+                    updateTotalBytes = rel.apkSizeBytes,
+                    updateError = null,
+                    updateDownloadedFile = null,
+                )
+            }
+            val result = AppUpdater.downloadApk(app, rel) { done, total ->
+                val frac = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                _uiState.update {
+                    it.copy(
+                        updateDownloadedBytes = done,
+                        updateTotalBytes = total,
+                        updateDownloadProgress = frac,
+                    )
+                }
+            }
+            result.onSuccess { file ->
+                _uiState.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateDownloadProgress = 1f,
+                        updateDownloadedFile = file,
+                    )
+                }
+                installDownloadedUpdate()
+            }.onFailure { err ->
+                if (err is CancellationException) {
+                    _uiState.update { it.copy(updateDownloading = false) }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloading = false,
+                            updateError = "下载失败：${err.message ?: "请检查网络"}",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        _uiState.update { it.copy(updateDownloading = false) }
+    }
+
+    fun installDownloadedUpdate() {
+        val file = _uiState.value.updateDownloadedFile ?: return
+        val started = runCatching { AppUpdater.installApk(app, file) }.getOrElse {
+            emitMessage("拉起安装器失败：${it.message ?: "未知错误"}")
+            return
+        }
+        if (!started) {
+            emitMessage("请先允许「安装未知应用」权限，再点击立即安装")
+        }
+    }
+
+    fun openReleaseInBrowser() {
+        val url = _uiState.value.availableRelease?.htmlUrl ?: AppUpdater.RELEASES_PAGE
+        AppUpdater.openReleasePage(app, url)
     }
 
     fun setThemeMode(mode: ThemeModeOption) {
@@ -278,6 +588,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
     fun updateConfig(transform: (AppConfig) -> AppConfig) {
         viewModelScope.launch {
             val updated = repo.updateStore { it.copy(config = transform(it.config)) }
+            syncProxyPreference(updated.config.bypassProxyForSearch)
             refreshFromStore(updated)
         }
     }
@@ -456,6 +767,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 matchScore = candidate.matchScore,
                                 isDisputed = false,
                                 disputeReason = "",
+                                hasDarkVariant = false,
                                 badgeAnalysis = analysis,
                                 iconUpdatedAt = System.currentTimeMillis(),
                             )
@@ -496,6 +808,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 matchScore = 100,
                                 isDisputed = false,
                                 disputeReason = "",
+                                hasDarkVariant = false,
                                 badgeAnalysis = analysis,
                                 localTransform = transform,
                                 iconUpdatedAt = System.currentTimeMillis(),
@@ -549,6 +862,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                 matchScore = 100,
                                 isDisputed = false,
                                 disputeReason = "",
+                                hasDarkVariant = false,
                                 badgeAnalysis = analysis,
                                 localTransform = effectiveTransform,
                                 iconUpdatedAt = System.currentTimeMillis(),
@@ -580,6 +894,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                             matchedTrackId = null,
                             matchedTrackName = "",
                             matchedCountry = "",
+                            hasDarkVariant = false,
                             badgeAnalysis = BadgeAnalysis(),
                             extraOnlyInMtz = false,
                         )
@@ -726,6 +1041,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                                                             matchScore = top.matchScore,
                                                             isDisputed = false,
                                                             disputeReason = "",
+                                                            hasDarkVariant = false,
                                                             suggestions = res.candidates,
                                                             badgeAnalysis = analysis,
                                                             iconUpdatedAt = now,
@@ -963,6 +1279,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
             try {
                 val store = repo.loadStore()
                 val iconFiles = repo.listWorkspaceIconFiles()
+                val darkFiles = repo.listDarkIconFiles()
                 val aliases = store.records
                     .filterValues { it.packageAliases.isNotEmpty() }
                     .mapValues { it.value.packageAliases }
@@ -971,6 +1288,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                     outputUri = outputUri,
                     metadata = store.config.themeMetadata,
                     iconEntries = iconFiles,
+                    darkIconEntries = darkFiles,
                     packageAliases = aliases,
                     dynamicConfig = store.config.dynamicConfig,
                     exportIconSize = store.config.exportIconSize,

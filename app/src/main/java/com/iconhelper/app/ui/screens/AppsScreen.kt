@@ -341,6 +341,7 @@ private fun AppIconRow(
     val statusText = buildString {
         when {
             item.meta.source == IconSource.DYNAMIC -> append(item.meta.matchedTrackName.ifBlank { "特殊系统图标" })
+            item.meta.source == IconSource.BUILTIN -> append("内置源 · ${item.meta.matchedCountry}")
             item.meta.source == IconSource.ITUNES -> append("App Store · ${item.meta.matchedCountry}")
             item.meta.source == IconSource.APP_STYLED -> append("本机裁切 · ${item.meta.localTransform.fillMode.label}")
             item.meta.source == IconSource.LOCAL_IMAGE -> append("本地图片")

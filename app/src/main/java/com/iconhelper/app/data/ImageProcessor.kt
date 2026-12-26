@@ -133,7 +133,7 @@ object ImageProcessor {
         packageName: String,
         size: Int = 512,
     ): InstalledIconSource? {
-        val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull() ?: return null
+        val drawable = InstalledAppsScanner.loadLauncherDrawable(context, packageName) ?: return null
         return if (drawable is AdaptiveIconDrawable) {
             val bg = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val bgCanvas = Canvas(bg)

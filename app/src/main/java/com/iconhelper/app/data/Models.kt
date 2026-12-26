@@ -10,6 +10,7 @@ enum class IconSource {
     APP_STYLED,
     DYNAMIC,
     MTZ_IMPORT,
+    BUILTIN,
 }
 
 @Serializable
@@ -120,6 +121,7 @@ data class IconMetaRecord(
     val extraOnlyInMtz: Boolean = false,
     val packageAliases: List<String> = emptyList(),
     val localTransform: LocalIconTransform = LocalIconTransform(),
+    val hasDarkVariant: Boolean = false,
 )
 
 @Serializable
@@ -160,6 +162,8 @@ data class AppConfig(
     val includeSystemApps: Boolean = true,
     val applySquircleOnLocalImport: Boolean = true,
     val autoMatchAfterScan: Boolean = false,
+    val bypassProxyForSearch: Boolean = true,
+    val autoCheckUpdate: Boolean = true,
     val parallelWorkers: Int = 6,
     val exportIconSize: Int = 312,
     val badgeSensitivity: Int = 55,

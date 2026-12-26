@@ -17,6 +17,7 @@ import java.io.File
 class IconRepository(private val context: Context) {
 
     val workspaceDir: File = File(context.filesDir, "icon_workspace").apply { mkdirs() }
+    val darkWorkspaceDir: File = File(context.filesDir, "icon_workspace_dark").apply { mkdirs() }
     private val storeFile: File = File(context.filesDir, "workspace_store.json")
     private val mutex = Mutex()
 
@@ -89,6 +90,8 @@ class IconRepository(private val context: Context) {
 
     fun iconFileFor(packageName: String): File = File(workspaceDir, "$packageName.png")
 
+    fun darkIconFileFor(packageName: String): File = File(darkWorkspaceDir, "$packageName.png")
+
     fun existingIconPath(packageName: String): String? {
         val f = iconFileFor(packageName)
         return if (f.exists() && f.length() > 0L) f.absolutePath else null
@@ -98,9 +101,29 @@ class IconRepository(private val context: Context) {
         packageName: String,
         pngBytes: ByteArray,
         sensitivity: Int,
+        clearDarkVariant: Boolean = true,
     ): BadgeAnalysis = withContext(Dispatchers.IO) {
         val target = iconFileFor(packageName)
         ImageProcessor.savePngFile(target, pngBytes)
+        if (clearDarkVariant) {
+            deleteDarkIconFile(packageName)
+        }
+        BadgeDetector.analyzeFile(target, sensitivity)
+    }
+
+    suspend fun saveBuiltinIcon(
+        packageName: String,
+        lightPngBytes: ByteArray,
+        darkPngBytes: ByteArray?,
+        sensitivity: Int,
+    ): BadgeAnalysis = withContext(Dispatchers.IO) {
+        val target = iconFileFor(packageName)
+        ImageProcessor.savePngFile(target, lightPngBytes)
+        if (darkPngBytes != null && darkPngBytes.isNotEmpty()) {
+            ImageProcessor.savePngFile(darkIconFileFor(packageName), darkPngBytes)
+        } else {
+            deleteDarkIconFile(packageName)
+        }
         BadgeDetector.analyzeFile(target, sensitivity)
     }
 
@@ -150,10 +173,22 @@ class IconRepository(private val context: Context) {
     fun deleteIconFile(packageName: String) {
         val f = iconFileFor(packageName)
         if (f.exists()) f.delete()
+        deleteDarkIconFile(packageName)
+    }
+
+    fun deleteDarkIconFile(packageName: String) {
+        val df = darkIconFileFor(packageName)
+        if (df.exists()) df.delete()
     }
 
     fun listWorkspaceIconFiles(): Map<String, File> {
         val files = workspaceDir.listFiles { f -> f.isFile && f.extension.equals("png", ignoreCase = true) }
+            ?: return emptyMap()
+        return files.associateBy { it.nameWithoutExtension }
+    }
+
+    fun listDarkIconFiles(): Map<String, File> {
+        val files = darkWorkspaceDir.listFiles { f -> f.isFile && f.extension.equals("png", ignoreCase = true) }
             ?: return emptyMap()
         return files.associateBy { it.nameWithoutExtension }
     }

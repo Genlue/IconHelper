@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iconhelper.app.BuildConfig
 import com.iconhelper.app.data.AppConfig
 import com.iconhelper.app.data.DynamicIconEngine
 import com.iconhelper.app.data.SystemAppAliases
@@ -60,6 +61,8 @@ fun ThemeScreen(
     onUpdateConfig: ((AppConfig) -> AppConfig) -> Unit,
     onSetThemeMode: (ThemeModeOption) -> Unit,
     onOpenDynamicStudio: () -> Unit,
+    onBatchFillBuiltin: () -> Unit,
+    onCheckUpdate: () -> Unit,
 ) {
     val meta = state.config.themeMetadata
     var title by remember(meta.title) { mutableStateOf(meta.title) }
@@ -199,14 +202,21 @@ fun ThemeScreen(
             }
         }
 
-        // Special icons entry
+        // Special icons & built-in source entry
         item {
-            SmallTitle(text = "系统特殊图标")
+            SmallTitle(text = "系统特殊图标与内置源")
             Card(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
                     title = "日历 / 时钟 / 应用商店 / 设置",
                     summary = "已启用 ${DynamicIconEngine.activeDynamicCount(state.config.dynamicConfig)}/4 项（含动态图标包）",
                     onClick = onOpenDynamicStudio,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "从内置主题源补齐缺失图标",
+                    summary = "已收录 ${state.builtinTotalCount} 个参考主题图标（含浅/深色双模与拨号拆分）",
+                    enabled = !state.batch.running,
+                    onClick = onBatchFillBuiltin,
                 )
             }
         }
@@ -303,6 +313,13 @@ fun ThemeScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
+                    title = "直连搜索图标（排除系统代理）",
+                    summary = "绕过系统 HTTP/SOCKS 代理请求 Apple 接口与缩略图，避免访问受限",
+                    checked = state.config.bypassProxyForSearch,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(bypassProxyForSearch = v) } },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
                     title = "优先搜索 CN 国区",
                     summary = "无匹配时自动回退 US / HK / TW / JP",
                     checked = state.config.preferCnFirst,
@@ -360,6 +377,32 @@ fun ThemeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // About & Update system
+        item {
+            SmallTitle(text = "关于与更新")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                val rel = state.availableRelease
+                val updateSummary = when {
+                    state.updateChecking -> "正在检查 GitHub 最新版本..."
+                    rel != null && rel.isNewer -> "发现新版本 v${rel.versionName}，点击查看"
+                    else -> "当前版本 v${BuildConfig.VERSION_NAME}（点击检查更新）"
+                }
+                ArrowPreference(
+                    title = "检查更新",
+                    summary = updateSummary,
+                    enabled = !state.updateChecking,
+                    onClick = onCheckUpdate,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = "启动时自动检查更新",
+                    summary = "静默检测 GitHub Releases 新版本",
+                    checked = state.config.autoCheckUpdate,
+                    onCheckedChange = { v -> onUpdateConfig { it.copy(autoCheckUpdate = v) } },
+                )
             }
         }
     }

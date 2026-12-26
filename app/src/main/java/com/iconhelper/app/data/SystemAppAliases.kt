@@ -27,8 +27,11 @@ object SystemAppAliases {
         "com.miui.weather2" to SystemAliasRule("Weather", "us", "天气", preferredTrackId = 1069513131, suggestedTerms = listOf("彩云天气", "墨迹天气")),
         "com.miui.calculator" to SystemAliasRule("Calculator", "us", "计算器", preferredTrackId = 1069511488, suggestedTerms = listOf("Calculator", "PCalc")),
         "com.android.contacts" to SystemAliasRule("Contacts", "us", "通讯录", preferredTrackId = 1069512615, suggestedTerms = listOf("电话", "通讯录")),
+        "com.android.contacts.activities.TwelveKeyDialer" to SystemAliasRule("FaceTime", "us", "电话", preferredTrackId = 1110145091, suggestedTerms = listOf("电话", "FaceTime")),
         "com.android.dialer" to SystemAliasRule("FaceTime", "us", "电话", preferredTrackId = 1110145091, suggestedTerms = listOf("FaceTime")),
         "com.android.phone" to SystemAliasRule("FaceTime", "us", "电话", preferredTrackId = 1110145091, suggestedTerms = listOf("电话", "Contacts")),
+        "com.android.incallui" to SystemAliasRule("FaceTime", "us", "电话", preferredTrackId = 1110145091, suggestedTerms = listOf("FaceTime", "电话")),
+        "com.android.server.telecom" to SystemAliasRule("FaceTime", "us", "电话", preferredTrackId = 1110145091, suggestedTerms = listOf("FaceTime", "电话")),
         "com.android.mms" to SystemAliasRule("Apple Messages", "us", "信息", suggestedTerms = listOf("短信", "iMessage")),
         "com.android.browser" to SystemAliasRule("Safari", "us", "浏览器", suggestedTerms = listOf("Microsoft Edge", "Chrome", "夸克")),
         "com.android.fileexplorer" to SystemAliasRule("Files", "us", "文件", preferredTrackId = 1232058109, suggestedTerms = listOf("Documents", "FE File Explorer")),
@@ -211,5 +214,104 @@ object SystemAppAliases {
 
     fun allBuiltInEntries(): List<Pair<String, SystemAliasRule>> {
         return packageRules.entries.map { it.key to it.value }
+    }
+
+    /**
+     * Default theme export aliases matching the reference MTZ (`遇见ios27Genlue自改10.9/icons`).
+     * E.g. HyperOS Dialer (`TwelveKeyDialer`) also mirrors its icon to `incallui`, `phone`, `telecom`.
+     */
+    val defaultExportAliases: Map<String, List<String>> = mapOf(
+        "com.android.contacts.activities.TwelveKeyDialer" to listOf(
+            "com.android.incallui",
+            "com.android.phone",
+            "com.android.server.telecom",
+        ),
+    )
+
+    private val builtinFallbackMap: Map<String, List<String>> = mapOf(
+        "com.android.contacts.activities.TwelveKeyDialer" to listOf(
+            "com.android.phone",
+            "com.android.incallui",
+            "com.android.server.telecom",
+        ),
+        "com.android.dialer" to listOf(
+            "com.android.contacts.activities.TwelveKeyDialer",
+            "com.android.phone",
+        ),
+        "com.android.phone" to listOf(
+            "com.android.contacts.activities.TwelveKeyDialer",
+            "com.android.incallui",
+        ),
+        "com.android.incallui" to listOf(
+            "com.android.contacts.activities.TwelveKeyDialer",
+            "com.android.phone",
+        ),
+        "com.android.server.telecom" to listOf(
+            "com.android.contacts.activities.TwelveKeyDialer",
+            "com.android.phone",
+        ),
+        "com.xiaomi.market" to listOf("com.xiaomi.market.ui.DefaultLauncherIcon"),
+    )
+
+    fun builtinFallbackKeysFor(key: String): List<String> = builtinFallbackMap[key].orEmpty()
+
+    private val friendlyNames: Map<String, String> = mapOf(
+        "com.android.contacts.activities.TwelveKeyDialer" to "拨号 / 电话",
+        "com.android.contacts" to "通讯录 / 联系人",
+        "com.android.incallui" to "通话界面",
+        "com.android.phone" to "电话服务",
+        "com.android.server.telecom" to "电信服务",
+        "com.android.settings" to "设置",
+        "com.xiaomi.misettings" to "屏幕时间 / 设置",
+        "com.android.camera" to "相机",
+        "com.miui.gallery" to "相册 / 图库",
+        "com.android.calendar" to "日历",
+        "com.android.deskclock" to "时钟",
+        "com.miui.weather2" to "天气",
+        "com.miui.calculator" to "计算器",
+        "com.android.mms" to "短信 / 信息",
+        "com.android.browser" to "浏览器",
+        "com.android.fileexplorer" to "文件管理",
+        "com.miui.notes" to "笔记",
+        "com.android.soundrecorder" to "录音机",
+        "com.miui.screenrecorder" to "屏幕录制",
+        "com.miui.securitycenter" to "手机管家",
+        "com.miui.cleanmaster" to "垃圾清理",
+        "com.android.thememanager" to "主题壁纸",
+        "com.xiaomi.market" to "应用商店",
+        "com.xiaomi.market.ui.DefaultLauncherIcon" to "应用商店",
+        "com.miui.home" to "桌面",
+        "com.miui.voiceassist" to "小爱同学",
+        "com.miui.video" to "小米视频",
+        "com.miui.player" to "小米音乐",
+        "com.miui.fm" to "收音机",
+        "com.miui.passwords" to "密码",
+        "com.mi.health" to "小米运动健康",
+        "com.xiaomi.smarthome" to "米家",
+        "com.xiaomi.scanner" to "扫一扫",
+        "com.xiaomi.finddevice" to "查找设备",
+        "com.duokan.phone.remotecontroller" to "万能遥控",
+        "com.tencent.mm" to "微信",
+        "com.tencent.mobileqq" to "QQ",
+        "com.eg.android.AlipayGphone" to "支付宝",
+        "com.taobao.taobao" to "淘宝",
+        "com.jingdong.app.mall" to "京东",
+        "com.xunmeng.pinduoduo" to "拼多多",
+        "com.xingin.xhs" to "小红书",
+        "com.ss.android.ugc.aweme" to "抖音",
+        "tv.danmaku.bili" to "哔哩哔哩",
+        "com.netease.cloudmusic" to "网易云音乐",
+        "com.tencent.qqmusic" to "QQ音乐",
+        "com.autonavi.minimap" to "高德地图",
+        "com.baidu.BaiduMap" to "百度地图",
+        "com.sankuai.meituan" to "美团",
+        "com.sina.weibo" to "微博",
+        "com.zhihu.android" to "知乎",
+        "com.coolapk.market" to "酷安",
+    )
+
+    fun friendlyLabelFor(key: String): String? {
+        friendlyNames[key]?.let { return it }
+        return packageRules[key]?.searchTerm
     }
 }
