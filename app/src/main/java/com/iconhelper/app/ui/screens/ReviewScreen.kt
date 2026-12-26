@@ -283,9 +283,14 @@ private fun PendingItemCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = cand.country,
+                                text = cand.visualScore?.let { "${cand.country} 图$it" } ?: cand.country,
                                 fontSize = 9.sp,
-                                color = MiuixTheme.colorScheme.primary,
+                                color = when {
+                                    cand.visualScore != null && cand.visualScore < 42 -> AppPalette.Danger
+                                    cand.visualScore != null && cand.visualScore < 56 -> AppPalette.Warning
+                                    else -> MiuixTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
                             )
                         }
                     }

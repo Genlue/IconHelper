@@ -314,7 +314,7 @@ fun ThemeScreen(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SwitchPreference(
                     title = "直连搜索图标（排除系统代理）",
-                    summary = "绕过系统 HTTP/SOCKS 代理请求 Apple 接口与缩略图，避免访问受限",
+                    summary = "仅绕过代理请求 Apple 接口与缩略图，不影响 GitHub 检查更新",
                     checked = state.config.bypassProxyForSearch,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(bypassProxyForSearch = v) } },
                 )

@@ -788,11 +788,18 @@ private fun CandidateRow(
                 color = if (candidate.country == "CN") AppPalette.Success else MiuixTheme.colorScheme.primary,
             )
             if (candidate.visualScore != null) {
+                val v = candidate.visualScore
+                val vColor = when {
+                    v < 42 -> AppPalette.Danger
+                    v < 56 -> AppPalette.Warning
+                    v >= 70 -> AppPalette.Success
+                    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "文${candidate.matchScore} · 图${candidate.visualScore}",
+                    text = if (v < 42) "文${candidate.matchScore} · 图$v 差异大" else "文${candidate.matchScore} · 图$v",
                     fontSize = 10.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = vColor,
                 )
             } else if (candidate.matchScore > 0) {
                 Spacer(Modifier.height(2.dp))

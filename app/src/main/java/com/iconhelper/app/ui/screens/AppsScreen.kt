@@ -427,8 +427,17 @@ private fun AppIconRow(
             item.meta.source == IconSource.APP_STYLED -> append("本机裁切 · ${item.meta.localTransform.fillMode.label}")
             item.meta.source == IconSource.LOCAL_IMAGE -> append("本地图片")
             item.meta.source == IconSource.MTZ_IMPORT -> append("来自 MTZ")
-            item.meta.isDisputed -> append("待人工确认")
+            item.meta.isDisputed -> {
+                val vs = item.meta.visualScore
+                if (vs != null && vs < 42) append("图标差异大（图$vs%）· 待确认")
+                else if (vs != null) append("相似度偏低（图$vs%）· 待确认")
+                else append("待人工确认")
+            }
             else -> append("未匹配图标")
+        }
+        if (item.meta.isDisputed && item.meta.source != IconSource.NONE) {
+            val vs = item.meta.visualScore
+            append(if (vs != null && vs < 42) " · 图标差异大" else " · 待确认")
         }
         if (item.hasBadge) {
             append(if (item.meta.badgeOverride == BadgeOverride.MANUAL_AD_BADGE) " · 角标异常" else " · 疑似角标")

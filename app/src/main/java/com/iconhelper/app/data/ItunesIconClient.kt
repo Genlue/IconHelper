@@ -231,13 +231,30 @@ class ItunesIconClient {
                         collected[candidate.trackId] = candidate
                     }
                 }
-                // Stop immediately if CN (or rule's preferred region) already returned a strong match!
-                val bestInRegion = collected.values
+                // Stop immediately ONLY if CN (or rule's preferred region) has both strong text match
+                // AND passes visual similarity (so a colliding-name CN app never blocks finding the real US/HK/TW/JP app!)
+                val regionCandidates = collected.values
                     .filter { it.country.equals(region, ignoreCase = true) }
-                    .maxOfOrNull { it.matchScore } ?: 0
+                    .sortedByDescending { it.matchScore }
+                val bestInRegion = regionCandidates.firstOrNull()?.matchScore ?: 0
                 if (bestInRegion >= 82 && (region == primaryRegion || isCn) && (rule?.disputedHint == null || customAlias.isNotBlank())) {
-                    foundStrongPrimaryRegion = true
-                    break
+                    val visuallyChecked = if (context != null && packageName.isNotBlank()) {
+                        rerankWithVisualSimilarity(regionCandidates.take(4), context, packageName, preferCnBonus = false)
+                    } else {
+                        regionCandidates
+                    }
+                    // Store freshly computed visual scores into collected so we don't download them twice
+                    for (c in visuallyChecked) {
+                        if (c.visualScore != null) collected[c.trackId] = c
+                    }
+                    val topChecked = visuallyChecked.firstOrNull()
+                    val visualOk = topChecked?.visualScore == null ||
+                        topChecked.visualScore >= VISUAL_MISMATCH_BORDERLINE ||
+                        hasBundleIdAffinity(packageName, topChecked.bundleId)
+                    if (visualOk) {
+                        foundStrongPrimaryRegion = true
+                        break
+                    }
                 }
             }
             if (foundStrongPrimaryRegion) break
@@ -267,7 +284,7 @@ class ItunesIconClient {
         }
 
         val preRanked = collected.values
-            .sortedByDescending { it.matchScore + if (preferCnFirst && it.country == "CN") 8 else 0 }
+            .sortedByDescending { candidateRankBase(it, packageName, preferCnFirst) }
             .take(12)
 
         // Rerank top candidates using local visual icon similarity against the installed Android app!
@@ -280,21 +297,38 @@ class ItunesIconClient {
 
         val top = finalRanked.firstOrNull()
         val disputedHint = if (customAlias.isBlank()) rule?.disputedHint else null
+        val topBundleMatch = top != null && hasBundleIdAffinity(packageName, top.bundleId)
         val effectiveConfidence = top?.let {
-            if (it.visualScore != null) ((it.matchScore * 0.65f) + (it.visualScore * 0.35f)).toInt()
+            if (it.visualScore != null) ((it.matchScore * 0.55f) + (it.visualScore * 0.45f)).toInt()
             else it.matchScore
         } ?: 0
+        val isShortQuery = normalize(stripParentheticals(primaryTerm)).length <= 2
+
+        val visualHardMismatch = top?.visualScore != null && top.visualScore < VISUAL_MISMATCH_HARD
+        val visualBorderlineMismatch = top?.visualScore != null &&
+            top.visualScore < VISUAL_MISMATCH_BORDERLINE &&
+            top.matchScore < 95 &&
+            !topBundleMatch
+        val shortQueryMismatch = isShortQuery &&
+            top?.visualScore != null &&
+            top.visualScore < VISUAL_MISMATCH_SHORT_QUERY &&
+            !topBundleMatch
 
         val isDisputed = when {
             disputedHint != null -> true
             top == null -> true
             top.matchScore < 68 -> true
-            top.visualScore != null && top.matchScore < 85 && effectiveConfidence < 64 -> true
+            visualHardMismatch -> true
+            visualBorderlineMismatch -> true
+            shortQueryMismatch -> true
+            top.visualScore != null && effectiveConfidence < 64 -> true
             else -> false
         }
         val reason = when {
             disputedHint != null -> disputedHint
             top == null -> "App Store 各地区均未找到匹配结果"
+            visualHardMismatch -> "名称接近「${top.trackName}」(${top.country})，但图标差异较大（文本 ${top.matchScore}% · 图标 ${top.visualScore}%），疑似重名/不同应用，请人工确认"
+            visualBorderlineMismatch || shortQueryMismatch -> "「${top.trackName}」(${top.country}) 图标相似度偏低（文本 ${top.matchScore}% · 图标 ${top.visualScore}%），请人工确认"
             isDisputed -> "最佳匹配「${top.trackName}」(${top.country}) 置信度较低（文本 ${top.matchScore}%${top.visualScore?.let { " · 图标 $it%" }.orEmpty()}），请人工确认"
             else -> ""
         }
@@ -309,7 +343,8 @@ class ItunesIconClient {
 
     /**
      * Compares top candidates visually against the installed Android icon (if available).
-     * Runs thumbnail downloads in parallel for speed.
+     * Always runs even when only 1 candidate is returned so single colliding-name matches
+     * cannot bypass similarity checks!
      */
     private suspend fun rerankWithVisualSimilarity(
         candidates: List<CandidateIcon>,
@@ -317,41 +352,39 @@ class ItunesIconClient {
         packageName: String,
         preferCnBonus: Boolean,
     ): List<CandidateIcon> {
-        if (candidates.size <= 1 || context == null || packageName.isBlank()) {
+        if (candidates.isEmpty() || context == null || packageName.isBlank()) {
             return candidates.sortedByDescending {
-                it.matchScore + if (preferCnBonus && it.country == "CN") 8 else 0
+                candidateRankBase(it, packageName, preferCnBonus)
             }
         }
 
         val targetSig = withContext(Dispatchers.Default) {
             IconSimilarity.extractFromInstalledApp(context, packageName)
         } ?: return candidates.sortedByDescending {
-            it.matchScore + if (preferCnBonus && it.country == "CN") 8 else 0
+            candidateRankBase(it, packageName, preferCnBonus)
         }
 
-        // Only visually inspect top 6 candidates to stay blazing fast
-        val toInspect = candidates.take(6)
-        val rest = candidates.drop(6)
+        // Visually inspect up to top 8 candidates in parallel (reuse cached visualScore if already fetched)
+        val toInspect = candidates.take(8)
+        val rest = candidates.drop(8)
 
         val scoredTop = coroutineScope {
             toInspect.map { cand ->
-                async(Dispatchers.IO) {
-                    val bytes = downloadBytes(cand.smallThumbUrl()) ?: return@async cand
-                    val candSig = IconSimilarity.extractFromBytes(bytes) ?: return@async cand
-                    val vScore = IconSimilarity.compare(targetSig, candSig)
-                    cand.copy(visualScore = vScore)
+                if (cand.visualScore != null) {
+                    async(Dispatchers.Default) { cand }
+                } else {
+                    async(Dispatchers.IO) {
+                        val bytes = downloadBytes(cand.smallThumbUrl()) ?: return@async cand
+                        val candSig = IconSimilarity.extractFromBytes(bytes) ?: return@async cand
+                        val vScore = IconSimilarity.compare(targetSig, candSig)
+                        cand.copy(visualScore = vScore)
+                    }
                 }
             }.awaitAll()
         }
 
         return (scoredTop + rest).sortedByDescending { cand ->
-            val cnBonus = if (preferCnBonus && cand.country == "CN") 8f else 0f
-            val base = if (cand.visualScore != null) {
-                cand.matchScore * 0.65f + cand.visualScore * 0.35f
-            } else {
-                cand.matchScore.toFloat()
-            }
-            base + cnBonus
+            candidateRankScore(cand, packageName, preferCnBonus)
         }
     }
 
@@ -484,6 +517,49 @@ class ItunesIconClient {
     )
 
     companion object {
+        const val VISUAL_MISMATCH_HARD = 42
+        const val VISUAL_MISMATCH_BORDERLINE = 52
+        const val VISUAL_MISMATCH_SHORT_QUERY = 56
+
+        private val genericPackageTokens = setOf(
+            "com", "cn", "net", "org", "io", "me", "tv", "cc", "co", "app", "apps",
+            "android", "ios", "iphone", "ipad", "mobile", "client", "phone", "lite",
+            "pro", "hd", "plus", "mini", "global", "international", "official", "main",
+            "ui", "view", "chat", "music", "video", "news", "shop", "mall", "store",
+            "market", "reader", "browser", "player", "map", "maps", "tool", "tools",
+            "soft", "software", "tech", "studio", "team", "lab", "labs", "cloud",
+        )
+
+        /**
+         * Detects reverse-DNS developer/product affinity between an Android packageName and an
+         * iOS bundleId (e.g. `com.zhihu.android` <-> `com.zhihu.ios`, `com.spotify.music`).
+         * Never penalizes non-matching IDs since many CN apps use distinct IDs per platform.
+         */
+        fun hasBundleIdAffinity(packageName: String, bundleId: String): Boolean {
+            if (packageName.isBlank() || bundleId.isBlank()) return false
+            val pNorm = packageName.lowercase()
+            val bNorm = bundleId.lowercase()
+            if (pNorm == bNorm) return true
+            val pTokens = pNorm.split('.', '-', '_').filter { it.length >= 4 && it !in genericPackageTokens }.toSet()
+            val bTokens = bNorm.split('.', '-', '_').filter { it.length >= 4 && it !in genericPackageTokens }.toSet()
+            return pTokens.intersect(bTokens).isNotEmpty()
+        }
+
+        private fun candidateRankBase(cand: CandidateIcon, packageName: String, preferCnBonus: Boolean): Float {
+            val cnBonus = if (preferCnBonus && cand.country == "CN") 6f else 0f
+            val bundleBonus = if (hasBundleIdAffinity(packageName, cand.bundleId)) 8f else 0f
+            return cand.matchScore + cnBonus + bundleBonus
+        }
+
+        private fun candidateRankScore(cand: CandidateIcon, packageName: String, preferCnBonus: Boolean): Float {
+            val cnBonus = if (preferCnBonus && cand.country == "CN") 6f else 0f
+            val bundleBonus = if (hasBundleIdAffinity(packageName, cand.bundleId)) 8f else 0f
+            val vs = cand.visualScore
+            val base = if (vs != null) cand.matchScore * 0.55f + vs * 0.45f else cand.matchScore.toFloat()
+            val mismatchPenalty = if (vs != null && vs < VISUAL_MISMATCH_HARD) 18f else 0f
+            return base + cnBonus + bundleBonus - mismatchPenalty
+        }
+
         /** Always bypasses system HTTP/SOCKS proxies. */
         val DirectProxySelector: ProxySelector = object : ProxySelector() {
             override fun select(uri: URI?): List<Proxy> = listOf(Proxy.NO_PROXY)

@@ -111,6 +111,7 @@ data class IconMetaRecord(
     val matchedArtist: String = "",
     val matchedCountry: String = "",
     val matchScore: Int = 0,
+    val visualScore: Int? = null,
     val isDisputed: Boolean = false,
     val disputeReason: String = "",
     val suggestions: List<CandidateIcon> = emptyList(),
