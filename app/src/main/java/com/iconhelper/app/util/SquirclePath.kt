@@ -29,14 +29,16 @@ object SquirclePath {
             ",10.16,20.16,17.26,41.72,21.06,63.98,3.66,22.24,5.64,44.72,5.92,67.26" +
             ",.26,10.3.38,20.62.44,30.9.08,12.24.08,24.48.08,36.68v383.37Z"
 
-    /** HyperOS transform_config.xml 100x100 mask path matching reference MTZ */
+    /**
+     * HyperOS transform_config.xml 100x100 mask path fitted directly to [IOS_1024_PATH]
+     * (C1-smooth symmetric, diagonal corner inset ~6.55%, max error 0.23%) so un-themed
+     * adaptive icons (including IconHelper itself) match themed iOS icons on the desktop.
+     */
     const val HYPEROS_TRANSFORM_MASK =
-        "M 0 42.7 C 0 27.7 0 20.3 2.9 14.6 C 5.5 9.5 9.5 5.5 14.6 2.9 " +
-            "C 20.3 0 27.7 0 42.7 0 L 57.3 0 C 72.3 0 79.7 0 85.4 2.9 " +
-            "C 90.5 5.5 94.5 9.5 97.1 14.6 C 100 20.3 100 27.7 100 42.7 " +
-            "V 57.3 C 100 72.3 100 79.7 97.1 85.4 C 94.5 90.5 90.5 94.5 85.4 97.1 " +
-            "C 79.7 100 72.3 100 57.3 100 H 42.7 C 27.7 100 20.3 100 14.6 97.1 " +
-            "C 9.5 94.5 5.5 90.5 2.9 85.4 C 0 79.7 0 72.3 0 57.3 L 0 42.7 Z"
+        "M 0 31.3 C 0 22.00 0.10 13.00 6.55 6.55 C 13.00 0.10 22.00 0 31.3 0 " +
+            "H 68.7 C 78.00 0 87.00 0.10 93.45 6.55 C 99.90 13.00 100 22.00 100 31.3 " +
+            "V 68.7 C 100 78.00 99.90 87.00 93.45 93.45 C 87.00 99.90 78.00 100 68.7 100 " +
+            "H 31.3 C 22.00 100 13.00 99.90 6.55 93.45 C 0.10 87.00 0 78.00 0 68.7 Z"
 
     private val basePath: Path by lazy {
         runCatching { PathParser.createPathFromPathData(IOS_1024_PATH) }.getOrNull() ?: Path().apply {

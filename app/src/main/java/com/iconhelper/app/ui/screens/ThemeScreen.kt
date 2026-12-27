@@ -29,12 +29,14 @@ import androidx.compose.ui.unit.sp
 import com.iconhelper.app.BuildConfig
 import com.iconhelper.app.data.AppConfig
 import com.iconhelper.app.data.DynamicIconEngine
+import com.iconhelper.app.data.EdgeGlossConfig
 import com.iconhelper.app.data.IconSearchSource
 import com.iconhelper.app.data.SystemAppAliases
 import com.iconhelper.app.data.ThemeMetadata
 import com.iconhelper.app.data.ThemeModeOption
 import com.iconhelper.app.ui.MainUiState
 import com.iconhelper.app.ui.components.AppPalette
+import com.iconhelper.app.ui.components.EdgeGlossEditorSheet
 import com.iconhelper.app.ui.components.FilterChipPill
 import com.iconhelper.app.ui.components.StatusTag
 import top.yukonga.miuix.kmp.basic.Button
@@ -44,8 +46,11 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -63,6 +68,8 @@ fun ThemeScreen(
     onSetThemeMode: (ThemeModeOption) -> Unit,
     onOpenDynamicStudio: () -> Unit,
     onBatchFillBuiltin: () -> Unit,
+    onSaveEdgeGloss: (EdgeGlossConfig) -> Unit,
+    onClearAdaptationData: () -> Unit,
     onCheckUpdate: () -> Unit,
 ) {
     val meta = state.config.themeMetadata
@@ -72,6 +79,8 @@ fun ThemeScreen(
     var version by remember(meta.version) { mutableStateOf(meta.version) }
     var description by remember(meta.description) { mutableStateOf(meta.description) }
     var showAliasSheet by remember { mutableStateOf(false) }
+    var showGlossSheet by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     val compactMargin = DpSize(14.dp, 11.dp)
 
@@ -348,6 +357,13 @@ fun ThemeScreen(
                     onCheckedChange = { v -> onUpdateConfig { it.copy(applyGlossOnJiejingku = v) } },
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                val gloss = state.config.edgeGlossConfig
+                ArrowPreference(
+                    title = "自定义高光与压黑参数",
+                    summary = "${gloss.blend.shortLabel} · 上${(gloss.topStrength * 100).roundToInt()}% / 下${(gloss.bottomStrength * 100).roundToInt()}% / 压黑${(gloss.sideShadow * 100).roundToInt()}%",
+                    onClick = { showGlossSheet = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SliderPreference(
                     title = "并行抓取线程数（${state.config.parallelWorkers}）",
                     value = state.config.parallelWorkers.toFloat(),
@@ -405,6 +421,13 @@ fun ThemeScreen(
                     summary = "共 ${SystemAppAliases.allBuiltInEntries().size} 条规则",
                     onClick = { showAliasSheet = true },
                 )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "清除全部适配数据",
+                    summary = "清空图标、锁定、待确认、角标标注与别名（保留设置与高光参数）",
+                    enabled = !state.batch.running,
+                    onClick = { showClearConfirm = true },
+                )
             }
         }
 
@@ -455,6 +478,46 @@ fun ThemeScreen(
                     summary = "静默检测 GitHub Releases 新版本",
                     checked = state.config.autoCheckUpdate,
                     onCheckedChange = { v -> onUpdateConfig { it.copy(autoCheckUpdate = v) } },
+                )
+            }
+        }
+    }
+
+    EdgeGlossEditorSheet(
+        show = showGlossSheet,
+        initialConfig = state.config.edgeGlossConfig,
+        onDismiss = { showGlossSheet = false },
+        onSave = onSaveEdgeGloss,
+    )
+
+    OverlayDialog(
+        show = showClearConfirm,
+        title = "清除全部适配数据？",
+        summary = "将删除所有已下载/裁切/导入的图标、锁定状态、待确认、角标标注、自定义别名与 MTZ 残留记录，并重新扫描应用列表。\n\n搜索源、高光参数、主题元信息与外观设置会被保留。",
+        onDismissRequest = { showClearConfirm = false },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TextButton(
+                text = "取消",
+                onClick = { showClearConfirm = false },
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = {
+                    showClearConfirm = false
+                    onClearAdaptationData()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text(
+                    text = "确认清除",
+                    fontSize = 13.5.sp,
+                    color = MiuixTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }

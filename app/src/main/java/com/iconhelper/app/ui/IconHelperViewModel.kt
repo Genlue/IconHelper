@@ -18,9 +18,11 @@ import com.iconhelper.app.data.CandidateIcon
 import com.iconhelper.app.data.DynamicIconConfig
 import com.iconhelper.app.data.DynamicIconEngine
 import com.iconhelper.app.data.DynamicIconKind
+import com.iconhelper.app.data.EdgeGlossConfig
 import com.iconhelper.app.data.IconMetaRecord
 import com.iconhelper.app.data.IconSearchSource
 import com.iconhelper.app.data.IconSource
+import com.iconhelper.app.data.ImageProcessor
 import com.iconhelper.app.data.InstalledAppInfo
 import com.iconhelper.app.data.InstalledAppsScanner
 import com.iconhelper.app.data.ItunesIconClient
@@ -138,6 +140,7 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
                 st.copy(config = st.config.copy(dynamicConfig = dyn), records = cleaned)
             }
             syncProxyPreference(store.config.bypassProxyForSearch)
+            ImageProcessor.activeGlossConfig = store.config.edgeGlossConfig
             val builtinCount = runCatching { BuiltinIconSource.totalCount(app) }.getOrDefault(0)
             _uiState.update { it.copy(config = store.config, builtinTotalCount = builtinCount) }
             // Pre-extract & open built-in pack in background so the very first open renders immediately
@@ -633,7 +636,36 @@ class IconHelperViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val updated = repo.updateStore { it.copy(config = transform(it.config)) }
             syncProxyPreference(updated.config.bypassProxyForSearch)
+            ImageProcessor.activeGlossConfig = updated.config.edgeGlossConfig
             refreshFromStore(updated)
+        }
+    }
+
+    fun saveEdgeGlossConfig(cfg: EdgeGlossConfig) {
+        viewModelScope.launch {
+            val updated = repo.updateStore { it.copy(config = it.config.copy(edgeGlossConfig = cfg)) }
+            ImageProcessor.activeGlossConfig = updated.config.edgeGlossConfig
+            refreshFromStore(updated)
+            emitMessage("已保存高光参数（${cfg.blend.shortLabel}）")
+        }
+    }
+
+    fun clearAllAdaptationData() {
+        batchJob?.cancel()
+        viewModelScope.launch {
+            val cleared = repo.clearAllAdaptationData()
+            _uiState.update {
+                it.copy(
+                    config = cleared.config,
+                    editorPackage = null,
+                    editorSearchResults = emptyList(),
+                    editorBuiltinResults = emptyList(),
+                    batch = BatchProgress(running = false),
+                )
+            }
+            refreshFromStore(cleared)
+            scanInstalledApps(silent = true)
+            emitMessage("已清除全部适配数据（已保留应用设置与高光参数）")
         }
     }
 

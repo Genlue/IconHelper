@@ -223,6 +223,8 @@ fun MainScreen(
                         onSetThemeMode = { viewModel.setThemeMode(it) },
                         onOpenDynamicStudio = { showDynamicSheet = true },
                         onBatchFillBuiltin = { viewModel.batchFillMissingFromBuiltin() },
+                        onSaveEdgeGloss = { viewModel.saveEdgeGlossConfig(it) },
+                        onClearAdaptationData = { viewModel.clearAllAdaptationData() },
                         onCheckUpdate = { viewModel.checkForUpdates(manual = true) },
                     )
                 }

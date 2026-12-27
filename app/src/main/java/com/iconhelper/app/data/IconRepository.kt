@@ -129,6 +129,37 @@ class IconRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Deletes all adapted icon files and clears all per-app adaptation records
+     * (locks, manual picks, disputed states, badge overrides, aliases, MTZ leftovers)
+     * while preserving global app configuration (search source, gloss settings, theme metadata, appearance).
+     */
+    suspend fun clearAllAdaptationData(): WorkspaceStore = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            workspaceDir.listFiles()?.forEach { f ->
+                if (f.isFile) f.delete()
+            }
+            darkWorkspaceDir.listFiles()?.forEach { f ->
+                if (f.isFile) f.delete()
+            }
+            val current = cache ?: if (storeFile.exists()) {
+                runCatching {
+                    json.decodeFromString<WorkspaceStore>(storeFile.readText(Charsets.UTF_8))
+                }.getOrElse { WorkspaceStore() }
+            } else {
+                WorkspaceStore()
+            }
+            val cleanedConfig = current.config.copy(
+                lastMtzName = "",
+                lastMtzCount = 0,
+            )
+            val updated = WorkspaceStore(config = cleanedConfig, records = emptyMap())
+            cache = updated
+            persistLocked(updated)
+            updated
+        }
+    }
+
     suspend fun saveLocalImageUri(
         packageName: String,
         uri: Uri,

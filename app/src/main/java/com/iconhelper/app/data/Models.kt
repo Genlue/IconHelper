@@ -20,6 +20,93 @@ enum class IconSearchSource(val label: String, val shortLabel: String) {
 }
 
 @Serializable
+enum class EdgeGlossBlend(val label: String, val shortLabel: String) {
+    DUAL_OPTICAL("双层光学（F默认）", "双层光学"),
+    SRGB_SCREEN("sRGB Screen（B参考）", "sRGB Screen"),
+    OKLAB_LIGHTEN("OKLab 保色（E）", "OKLab保色"),
+    HSL_LIGHTEN("HSL 明度提亮", "HSL提亮"),
+    LIN_SCREEN("线性 Screen", "线性Screen"),
+}
+
+@Serializable
+data class EdgeGlossConfig(
+    val blend: EdgeGlossBlend = EdgeGlossBlend.DUAL_OPTICAL,
+    val topStrength: Float = 0.54f,
+    val bottomStrength: Float = 0.35f,
+    val widthPxAt312: Float = 2.9f,
+    val sharpness: Float = 2.3f,
+    val normalPower: Float = 1.6f,
+    val angleDeg: Float = 0f,
+    val sideShadow: Float = 0.35f,
+    val sideGlow: Float = 0f,
+    val darkBoostAdapt: Float = 0f,
+) {
+    companion object {
+        val PRESET_F_DEFAULT = EdgeGlossConfig()
+        val PRESET_B_REF = EdgeGlossConfig(
+            blend = EdgeGlossBlend.SRGB_SCREEN,
+            topStrength = 0.62f,
+            bottomStrength = 0.48f,
+            widthPxAt312 = 3.1f,
+            sharpness = 2.0f,
+            normalPower = 3.2f,
+            angleDeg = 0f,
+            sideShadow = 0.10f,
+            sideGlow = 0f,
+            darkBoostAdapt = 0f,
+        )
+        val PRESET_C_RAZOR = EdgeGlossConfig(
+            blend = EdgeGlossBlend.SRGB_SCREEN,
+            topStrength = 0.72f,
+            bottomStrength = 0.54f,
+            widthPxAt312 = 1.8f,
+            sharpness = 2.3f,
+            normalPower = 5.0f,
+            angleDeg = 0f,
+            sideShadow = 0f,
+            sideGlow = 0f,
+            darkBoostAdapt = 0f,
+        )
+        val PRESET_D_DIAGONAL = EdgeGlossConfig(
+            blend = EdgeGlossBlend.SRGB_SCREEN,
+            topStrength = 0.70f,
+            bottomStrength = 0.48f,
+            widthPxAt312 = 1.9f,
+            sharpness = 2.2f,
+            normalPower = 2.4f,
+            angleDeg = -45f,
+            sideShadow = 0f,
+            sideGlow = 0.06f,
+            darkBoostAdapt = 0f,
+        )
+        val PRESET_E_OKLAB = EdgeGlossConfig(
+            blend = EdgeGlossBlend.OKLAB_LIGHTEN,
+            topStrength = 0.62f,
+            bottomStrength = 0.46f,
+            widthPxAt312 = 2.5f,
+            sharpness = 2.1f,
+            normalPower = 3.8f,
+            angleDeg = 0f,
+            sideShadow = 0.05f,
+            sideGlow = 0f,
+            darkBoostAdapt = 0f,
+        )
+        val PRESET_G_ADAPT = EdgeGlossConfig(
+            blend = EdgeGlossBlend.SRGB_SCREEN,
+            topStrength = 0.78f,
+            bottomStrength = 0.58f,
+            widthPxAt312 = 2.3f,
+            sharpness = 2.1f,
+            normalPower = 4.0f,
+            angleDeg = 0f,
+            sideShadow = 0.04f,
+            sideGlow = 0f,
+            darkBoostAdapt = 0.85f,
+        )
+    }
+}
+
+@Serializable
 enum class BadgeOverride {
     AUTO,
     MANUAL_CLEAN,
@@ -178,6 +265,7 @@ data class AppConfig(
     val themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
     val iconSearchSource: IconSearchSource = IconSearchSource.JIEJINGKU,
     val applyGlossOnJiejingku: Boolean = true,
+    val edgeGlossConfig: EdgeGlossConfig = EdgeGlossConfig(),
     val preferCnFirst: Boolean = true,
     val fallbackRegions: List<String> = listOf("us", "hk", "tw", "jp"),
     val includeSystemApps: Boolean = true,
